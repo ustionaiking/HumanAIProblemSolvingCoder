@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人机协同 · 录屏分析与编码台</title><link rel="stylesheet" href="desk.css"></head>
+<body>
+<header><div class="logo">▥</div><strong>人机协同研究</strong><span> /　录屏分析与编码台</span><div class="grow"></div><small id="env">本机处理</small><a href="review/index.html" target="_blank">旧版盲编与对照 ↗</a></header>
+<div class="grid"><aside>
+<button id="create" class="primary wide">＋　导入录屏</button><h4>最近项目</h4><div id="jobs"></div>
+</aside>
+<main><section id="start">
+<div class="eyebrow">本地工作区　 /　 新项目</div>
+<h1>用你的指标分析实验录屏</h1>
+<p>先核对编码表，再选择录屏。所有初标保留原始证据，学生身份和最终编码由你确认。</p>
+<div class="card"><div class="head"><b>01　编码体系</b><div class="grow"></div><a href="/template.xlsx" download="编码体系模板.xlsx">Excel 模板</a><a href="template.csv" download="编码体系模板.csv">CSV 模板</a></div>
+<div class="pad"><div class="line"><label class="button">上传编码表<input id="book" hidden type="file" accept=".xlsx,.csv,.json"></label>
+<span id="bookName">内置四维十一项</span><div class="grow"></div><button id="reset">恢复内置</button></div>
+<p id="bookPrompt">可上传 Excel、CSV 或 JSON。指标定义和正反例供人工参考，自动初标使用命中词、排除词与优先级。</p>
+<details id="preview"><summary>查看可用指标</summary><div id="rules"></div></details></div></div>
+<div class="card"><div class="head"><b>02　导入录屏与字幕</b></div><div class="pad">
+<label class="drop" id="zone"><strong id="filename">点击选择或拖入 MP4 录屏与 SRT 字幕</strong><br><small>支持多份录屏，按文件名配对字幕。没有字幕时尝试本机语音转写。</small>
+<input hidden id="files" type="file" accept=".mp4,.srt" multiple></label>
+<div class="line"><label class="grow">参与者编号<input id="student" placeholder="如 S01，多份录屏默认用文件名"></label><label class="grow">实验组别<input id="group" placeholder="如 纸质支架组"></label></div>
+<label><input type="checkbox" id="scan"> 尝试识别屏幕文字（macOS 试验功能，每 4 秒抽样）</label></div>
+<div class="head foot"><button id="demo">用示例录屏测试当前编码表</button><div class="grow"></div><button class="primary" id="startBtn">开始分析　→</button></div></div>
+</section>
+<section id="project" hidden>
+<div class="head plain"><div><div class="eyebrow" id="projectMeta"></div><h2 id="title"></h2></div><div class="grow"></div><div class="line" id="exports"></div></div>
+<div class="columns">
+<div><div class="card"><video id="video" controls preload="metadata" playsinline></video><div class="pad"><b id="spec"></b><p id="warning"></p><details><summary>查看画面变化、黑屏与静音</summary><div id="marks"></div></details></div></div>
+<div class="card"><div class="head"><b>已复核学生行为</b><div class="grow"></div><span id="total"></span></div><div class="pad" id="bars"></div></div>
+</div>
+<div><div class="card"><div class="head"><b>片段复核</b><span id="counter"></span><div class="grow"></div><label><input type="checkbox" id="blind"> 盲编</label><button id="prev">上一条</button><button id="next">下一条</button></div>
+<div class="pad"><div class="line"><button id="jump"></button><span class="tag" id="source"></span></div>
+<textarea id="quote" rows="3" placeholder="请回放并补录证据"></textarea>
+<div id="suggest"></div>
+<div class="line"><label>角色<select id="role"></select></label><label class="grow">人工定码<select id="code"></select></label></div>
+<small id="def"></small>
+<input id="note" placeholder="复核备注（可选）"><button id="save" class="primary wide">保存并查看下一条</button></div></div>
+<div class="card"><div class="head"><b>时间线</b><div class="grow"></div><label><input id="pending" type="checkbox"> 只看待核</label></div><div id="list"></div></div>
+</div></div></section>
+</main></div><div id="message" role="status" hidden></div>
+<script src="review/coding-core.js"></script><script src="desk.js"></script></body></html>

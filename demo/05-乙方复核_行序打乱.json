@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "title": "虚构学习管家 · 双人试编乙",
+  "records": [
+    {
+      "id": "E06",
+      "start": 28000,
+      "end": 34500,
+      "text": "我说不出为什么认定它已经修好了，刚才我只是信了助手的话。",
+      "role": "学生",
+      "speakerId": "S1",
+      "status": "reviewed",
+      "humanCode": "认知监测",
+      "note": "虚构试编样例",
+      "suggestion": null
+    },
+    {
+      "id": "E05",
+      "start": 22000,
+      "end": 27500,
+      "text": "我刚才只看了首页，其实我还不知道断网后卡片能不能打开。",
+      "role": "学生",
+      "speakerId": "S1",
+      "status": "reviewed",
+      "humanCode": "认知监测",
+      "note": "虚构试编样例",
+      "suggestion": null
+    },
+    {
+      "id": "E04",
+      "start": 17000,
+      "end": 21000,
+      "text": "你怎么确认修改后的结果？",
+      "role": "研究者",
+      "speakerId": "S2",
+      "status": "pending",
+      "humanCode": null,
+      "note": "虚构试编样例",
+      "suggestion": null
+    },
+    {
+      "id": "E03",
+      "start": 10500,
+      "end": 16000,
+      "text": "我发现它漏了课程范围。要求是三门课，它只处理了一门。",
+      "role": "学生",
+      "speakerId": "S1",
+      "status": "reviewed",
+      "humanCode": "认知监测",
+      "note": "虚构试编样例",
+      "suggestion": null
+    },
+    {
+      "id": "E02",
+      "start": 4000,
+      "end": 9250,
+      "text": "任务书要求离线复习，这个方案每次都要联网，所以不行。",
+      "role": "学生",
+      "speakerId": "S1",
+      "status": "reviewed",
+      "humanCode": "批判评价",
+      "note": "虚构试编样例",
+      "suggestion": null
+    },
+    {
+      "id": "E01",
+      "start": 1250,
+      "end": 3500,
+      "text": "你为什么想换这个方案？",
+      "role": "研究者",
+      "speakerId": "S2",
+      "status": "pending",
+      "humanCode": null,
+      "note": "虚构试编样例",
+      "suggestion": null
+    }
+  ]
+}

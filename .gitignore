@@ -1,0 +1,15 @@
+.DS_Store
+.idea/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+.venv/
+venv/
+
+# 真实被试材料与本地运行数据，不上传
+/被试视频/
+/models/
+/CollabVideoLab/
+*.sqlite3
+*.sqlite3-*
