@@ -1,0 +1,21 @@
+{
+  "session":"S01","clip":"K02","selection":[300000,600000],"book":"demo-v0.1","model":"fixture","allowed":["C01","C02","C03","C04"],
+  "evidence":[
+    {"id":"D01","kind":"chat","actor":"ai","t":362000,"text":"复习任务可以用列表展示，也可以按日期放进日历。"},
+    {"id":"A02","kind":"audio","actor":"student","t":372000,"text":"列表要逐条翻，我想一眼看出考试冲突。"},
+    {"id":"D02","kind":"chat","actor":"student","t":378000,"text":"用日历吧，同一天有两门就标红。"},
+    {"id":"V02","kind":"screen","actor":"student","t":379000,"text":"画面显示 D02 发送完成。"},
+    {"id":"V03","kind":"screen","actor":"student","t":455000,"text":"在同一天录入两门考试，出现红色冲突提醒。"},
+    {"id":"A03","kind":"audio","actor":"student","t":470000,"text":"确实标红了，我再看一眼两门课的时间。"}
+  ],
+  "events":[
+    {"id":"E01","actor":"ai","start":362000,"end":367000,"codes":["C02"],"refs":["D01"],"conflict":false},
+    {"id":"E02","actor":"student","start":372000,"end":380000,"codes":["C02"],"refs":["A02","D02","V02"],"conflict":false},
+    {"id":"E03","actor":"student","start":455000,"end":474000,"codes":["C03"],"refs":["V03","A03"],"conflict":false}
+  ],
+  "reviews":[
+    {"id":"E01","status":"excluded","actor":"ai","codes":[],"revision":1},
+    {"id":"E02","status":"confirmed","actor":"student","codes":["C02"],"revision":1},
+    {"id":"E03","status":"confirmed","actor":"student","codes":["C03"],"revision":1}
+  ]
+}

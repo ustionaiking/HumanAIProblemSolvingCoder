@@ -4,12 +4,46 @@ __pycache__/
 *.py[cod]
 .env
 .env.*
+xingji.env
 .venv/
 venv/
+node_modules/
 
-# 真实被试材料与本地运行数据，不上传
+# 真实材料、正式数据与本地产物，不进入版本库
+/实验视频/
 /被试视频/
+/data/
 /models/
 /CollabVideoLab/
 *.sqlite3
 *.sqlite3-*
+*.db
+*.db-*
+/release/
+
+/.xingji-before-layout/
+/.xingji-layout-*/
+/backend/models/
+
+# 本机依赖也可能是指向其他工程的符号链接
+/.venv
+/frontend/node_modules
+*.env
+*.env.local
+*.pem
+*.key
+*.sqlite
+*.sqlite-*
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4a
+*.wav
+*.mp3
+*.srt
+*.vtt
+*.gguf
+*.safetensors
+/exports/
+/backups/
