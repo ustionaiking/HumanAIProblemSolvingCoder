@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from backend.services import roster, project_analysis, analysis_service, books, coding_export, legacy_import, materials, model_service, review_service, settings_service, transcript_service
+from backend.services import interaction_units, roster, project_analysis, analysis_service, books, coding_export, legacy_import, materials, model_service, review_service, settings_service, transcript_service
 from backend.integrations import recognize
 from backend.storage.db import (BUILD_ID, DATA_DIR, DB_PATH, PROJECT_ROOT, SCHEMA_VERSION, audit,
                  canonical, digest, init_db, new_id, now, one, reading, remember_request,
@@ -712,6 +712,24 @@ def round_compare(session_id: str, request: Request, round_no: int = 1) -> dict[
 # ---------------------------------------------------------------------------
 # V3 evidence correction and independent transcript export (no codebook needed)
 # ---------------------------------------------------------------------------
+
+
+@app.get("/api/v1/sessions/{session_id}/student-analysis")
+def student_analysis(session_id: str, request: Request):
+    return interaction_units.student_analysis(session_id, reviewer_for(request, session_id))
+
+
+@app.get("/api/v1/sessions/{session_id}/units")
+def read_units(session_id: str, request: Request, set_id: str = ""):
+    return interaction_units.load(session_id, reviewer_for(request, session_id), set_id)
+
+
+@app.post("/api/v1/sessions/{session_id}/units")
+async def edit_units(session_id: str, request: Request):
+    request_id = write_guard(request)
+    body = await body_json(request)
+    reviewer = reviewer_for(request, session_id)
+    return await run_in_threadpool(interaction_units.execute, session_id, reviewer, body, request_id)
 
 
 @app.get("/api/v1/sessions/{session_id}/evidence")

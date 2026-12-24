@@ -97,7 +97,7 @@ export function NewSessionModal({ defaultProject, sessions, onClose, onCreated, 
       title={participant ? "添加录制" : projectId ? "添加学生" : "新建项目 / 会话"}
       onClose={onClose}
       dirty={dirty}
-      dirtyMessage="新建会话的填写尚未保存，关闭将丢失。"
+      dirtyMessage="关闭将丢失未保存的内容。"
       busy={submitting}
       width={520}
       footer={
@@ -160,7 +160,6 @@ export function NewSessionModal({ defaultProject, sessions, onClose, onCreated, 
           placeholder="A"
           disabled={submitting}
         />
-        <span className="field-hint">代号会写入修订记录。</span>
       </label>
       {error ? (
         <div className="inline-error" role="alert">

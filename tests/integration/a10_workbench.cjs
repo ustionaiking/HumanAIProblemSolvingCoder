@@ -20,8 +20,52 @@ const suggestion={id:'A',ordinal:0,actor:'researcher',origin:'auto',method:'mode
 ctx={state:normalizeState({...base,events:[suggestion]}),route:{path:'runs',params:new URLSearchParams()},studentLabel:'S01'}
 for(const label of ['AI 辅助编码','人工主导编码','完全人工编码'])assert(view(RunsPage).includes(label))
 const materials=view(SourcesPage)
-assert.match(materials,/视频分析/)
-assert.match(materials,/自定义时间段/)
+assert.match(materials,/查看学生分析/)
+assert.match(materials,/选择分析片段/)
+{
+ const original=ctx.state
+ const files=[
+   {name:"演示.mp4",kind:"video",state:"ready",media_id:"v",duration_ms:60000,external:true},
+   {name:"录音.wav",kind:"audio",state:"ready",media_id:"a",aligned:true,offset_ms:-1230},
+   {name:"操作.csv",kind:"text",media_id:"log"},
+   {name:"字幕.srt",kind:"subtitle",media_id:"sub"},
+   {name:"聊天.txt",kind:"text",media_id:"chat",size:42000},
+   {name:"手工补录",kind:"manual",media_id:"internal-abcdef",manual_start_ms:0},
+   {name:"手工补录",kind:"manual",media_id:"internal-cdefgh"}
+ ]
+ const evidence=["log","sub","chat"].map((media_id,i)=>({media_id,id:"r"+i,kind:"chat",actor:i===2?"student":"unknown",t:null,untimed:true}))
+ const screen=()=>{ ctx.state=normalizeState({...base,files,evidence});return view(SourcesPage) }
+ const html=screen()
+ assert.match(html,/材料名称.*类型.*时长 \/ 条数.*使用状态.*操作/)
+ assert.doesNotMatch(html,/对齐方式|检验|引用|KB|原片基准|内部编号|internal-abcdef|请确认发言人/)
+ assert.match(html,/录音.wav.*?—.*?比录屏早开始 1.23 秒/)
+ assert.match(html,/操作.csv.*?操作记录.*?1 条.*?已导入/)
+ assert.match(html,/字幕.srt.*?1 条.*?已导入/)
+ assert.match(html,/聊天.txt.*?未标注时间/)
+ assert.match(html,/手动记录 1.*手动记录 2/)
+ assert.equal((html.match(/01:00/g)||[]).length,1)
+ evidence.push({...evidence[2],id:"later"})
+ assert.match(screen(),/聊天.txt.*?未标注时间/)
+ evidence[2].t=500
+ assert.match(screen(),/聊天.txt.*?部分未标注时间/)
+ evidence[3].t=900
+ assert.match(screen(),/聊天.txt.*?已记录发送时间/)
+ files[1].offset_ms=3000
+ assert.match(screen(),/比录屏晚开始 3 秒/)
+ files[1].offset_ms=0
+ assert.match(screen(),/与录屏同时开始/)
+ files[1].aligned=false
+ evidence[2].actor="unknown"
+ assert.match(screen(),/请确认录音时间.*请确认发言人/)
+ files[1].external=true
+ files[1].state="missing"
+ assert.match(screen(),/找不到原文件/)
+ files[1].state="ready"
+ files.shift()
+ assert.match(screen(),/可试听/)
+ ctx.state=original
+ console.log("PASS W64 material table, file states, chat roles and recording time")
+}
 ctx.route.params=new URLSearchParams('analysis=1')
 for(const end of [154,445]){
  ctx.state=normalizeState({...base,duration:720,end})
@@ -95,11 +139,11 @@ ctx.state=normalizeState({...base,media:false,files:[],duration:0,end:0})
 const textExport=view(ExportPage)
 assert.match(textExport,/当前会话全部已整理记录（纯文字）/)
 assert(!choicesIn(ExportPage).some(item=>item.value==='selection'))
-assert.match(textExport,/附表导出未定位消息/)
+assert.match(textExport,/附表导出未标注时间的消息/)
 ctx.route.params=new URLSearchParams()
 ctx.state=normalizeState({...base,events:[suggestion]})
 console.log('PASS W14 A2/A4: conflict labels, count exclusion and transcript JSON')
-assert.match(review,/<details class="bench-options"><summary>复核工具/)
+assert.match(review,/<details class="bench-options"><summary>编码检查工具/)
 assert.match(review,/<details class="edit-fold">/)
 assert.match(review,/<details class="bench-errors">/)
 assert.equal(ctx.state.events[0].actor,'researcher')
@@ -164,7 +208,41 @@ ctx.route={path:'home',params:new URLSearchParams()}
 ctx.state=normalizeState({files:[]})
 assert.match(view(HomePage),/新建项目/)
 assert.doesNotMatch(view(HomePage),/建项目 →|试用示例数据/)
-assert.match(view(SourcesPage),/拖入录屏（MP4）/)
+function checkProjectTables(){
+ const prev=ctx,original=React.useState
+ const sample={student_id:'u1',alias:'S001',included:true,confirmed:2,pending:1,total:3,metrics:[],
+   sessions:[1,2].map(n=>({session_id:'r'+n,task:'主体任务',take_no:n,materials:2,version_no:1,pending:1}))}
+ const report={project_id:'p',name:'模拟项目',summary:{students:2,sessions:2,confirmed:2,pending:1,included:1,mean:2},
+   groups:[],metrics:[],students:[sample,{...sample,student_id:'u2',alias:'S002',sessions:[],total:0}]}
+ const identities=new Map([['u1',{name:'模拟甲',number:'TEST1001',major:'模拟专业',batch:'模拟批次'}]])
+ function renderHome(params,values,hidden=false){
+   ctx={...prev,hidden,route:{path:'home',params:new URLSearchParams(params)}}
+   let i=0
+   React.useState=initial=>{const n=i++;return original(n in values?values[n]:initial)}
+   return view(HomePage)
+ }
+ try{
+   const list={items:[{project_id:'p',name:'模拟项目',student_count:2,session_count:2}]}
+   const normal=renderHome('',{1:list})
+   assert.match(normal,/aria-label="研究项目"/);assert.match(normal,/模拟项目/)
+   assert.doesNotMatch(normal,/批量删除项目|删除项目「|project-resume|上次打开/)
+   const managed=renderHome('',{1:list,7:true})
+   assert.match(managed,/批量删除项目/);assert.match(managed,/删除项目「模拟项目」/)
+   assert.match(renderHome('',{1:{items:[]}}),/查看示例/)
+   const detail={0:report,4:'u1',8:identities}
+   const roster=renderHome('project=p',detail)
+   assert.match(roster,/模拟甲/);assert.match(roster,/TEST1001/);assert.match(roster,/S001 录制明细/)
+   assert.equal((roster.match(/查看材料/g)||[]).length,2)
+   assert.doesNotMatch(roster,/批量删除学生|删除学生「|粘贴编号|点击编号查看|吃啊吃啊|喝茶啊/)
+   assert.match(renderHome('project=p',{...detail,4:'u2',7:true}),/删除学生「S002」/)
+   for(const html of [renderHome('project=p',detail,true),renderHome('project=p&tab=analysis',detail)]){
+     assert.doesNotMatch(html,/模拟甲|TEST1001|模拟专业|模拟批次/)
+   }
+   console.log('PASS W63 project tools, roster details, recording table and identity isolation')
+ }finally{React.useState=original;ctx=prev}
+}
+checkProjectTables()
+assert.match(view(SourcesPage),/添加研究材料/)
 assert.doesNotMatch(view(SourcesPage),/视频分析/)
 const long=normalizeState({...base,duration:8770.989,events:[suggestion,{...suggestion,id:'B2',start:1800000,end:1805000,description:'范围外'}]})
 ctx.state=long
@@ -532,7 +610,7 @@ async function checkReviewRange(){
    assert.equal(analysisPath(mixed,'review'),'review?all=0')
    assert.equal(analysisPath(mixed,'export'),'export?clip=W20')
    const first=view(ReviewPage)
-   for(const part of ['当前选段 00:00–10:00','草稿 2','1 条跨界','1 条未定位','通过复核','aria-pressed="true">逐条'])assert(first.includes(part),part)
+   for(const part of ['当前选段 00:00–10:00','草稿 2','1 条跨界','1 条未标注时间','通过复核','aria-pressed="true">逐条'])assert(first.includes(part),part)
    assert.doesNotMatch(first,/段外手工观察|11:58/)
    ctx.route.params=new URLSearchParams('all=1&event=later')
    const all=view(ReviewPage)
@@ -1044,7 +1122,7 @@ async function checkBatch() {
  const list=Array.from({length:12},(_,i)=>({id:String(i),label:'学生'+String(i).padStart(2,'0'),detail:i===3?'第三组':''}))
  const params={title:'批量删除材料',items:list,hint:'仅本次录制',run:async item=>{
    calls.push(item.id)
-   if(item.id==='10')throw new Error('已关联行为')
+   if(item.id==='10')throw new Error('已用于行为编码')
  },refresh(){refreshed++}}
  const walk=n=>Array.isArray(n)?n.flatMap(walk):n?.props?[n,...walk(n.props.children),...walk(n.props.footer)]:n?.children?walk(n.children):[]
  const draw=()=>{cursor=ref=0;return walk(BatchAction(params))}
@@ -1056,20 +1134,20 @@ async function checkBatch() {
      deleted_files:[{name:'r.txt',kind:'chat',media_id:'m2',archive_revision:1}]}),
      route:{path:'sources',params:new URLSearchParams()},studentLabel:'S01'}
    const page=view(SourcesPage)
-   for(const x of ['批量删除材料','删除材料「t.txt」','已删除材料','批量恢复材料','r.txt'])assert(page.includes(x),x)
+   for(const x of ['批量删除材料','删除材料「t.txt」','回收站','批量恢复材料','r.txt'])assert(page.includes(x),x)
    ctx.state=normalizeState({...base,files:[{name:'linked.txt',kind:'text',media_id:'m3',linked_to_event:true}]})
    const protectedPage=view(SourcesPage)
-   assert.match(protectedPage,/已关联行为/)
+   assert.match(protectedPage,/已用于行为编码/)
    assert.doesNotMatch(protectedPage,/批量删除材料/)
    assert.match(protectedPage,/disabled="" aria-label="删除材料「linked.txt」"/)
    ctx.state=normalizeState({...base,files:[{name:'手工补录',kind:'manual',media_id:'m4',linked_to_event:true,manual_start_ms:1230}]})
    const manual=view(SourcesPage)
-   assert.match(manual,/class="btn btn-sm btn-remove" aria-label="删除材料「手工补录 · 00:01.230 · m4」" aria-haspopup="dialog"><svg[^>]+>.*?<\/svg>删除<\/button>/)
+   assert.match(manual,/class="btn btn-sm btn-remove" aria-label="删除材料「手动记录 1」" aria-haspopup="dialog"><svg[^>]+>.*?<\/svg>删除<\/button>/)
    assert.match(manual,/class="btn btn-sm">查看/)
    assert.match(manual,/class="btn btn-sm"><svg[^>]+>.*?<\/svg>批量删除材料/)
    ctx.state.files[0].delete_reason='已有复核记录'
    const locked=view(SourcesPage)
-   assert.match(locked,/已有复核记录，暂不可删除/)
+   assert.match(locked,/已有复核记录，无法删除/)
    assert.doesNotMatch(locked,/批量删除材料/)
    console.log('PASS W16-09 manual record delete, button styles and review lock')
    ctx.state=normalizeState({...base,events:[suggestion,{...suggestion,id:'B',draft:{draft_version:1,base_revision:0,form:{}}}]})
@@ -1101,7 +1179,7 @@ async function checkBatch() {
    assert.deepEqual(calls,[])
    await click('确认批量删除材料（3）')
    assert.deepEqual(calls,['3','10','11'])
-   assert(draw().some(n=>n.props.className==='inline-error'&&n.props.children.includes('已关联行为')))
+   assert(draw().some(n=>n.props.className==='inline-error'&&n.props.children.includes('已用于行为编码')))
    click('完成')
    assert.equal(refreshed,1)
    const shell=fs.readFileSync(req.resolve('./src/components/AppShell'),'utf8')
@@ -1190,7 +1268,7 @@ async function checkUnsavedForms(){
    React.useMemo=fn=>fn()
    React.useCallback=fn=>fn
    api.getJson=async path=>path.endsWith('/catalog')?{books:[],deleted_books:[],sessions:[]}:{models:[],prompts:[]}
-   press(inner(SourcesPage),'重新关联')
+   press(inner(SourcesPage),'重新选择原文件')
    dirtyDialog(find(inner(SourcesPage),'PathModal'))
    values=[]
    inner(CodebookPage)
@@ -1310,7 +1388,7 @@ function checkInlineActions(){
        if(tag==='td'||/\b(row-actions|phase-entry|material-trash-row|prompt-version-row)\b/.test(cls))inCell=true
        if(tag==='button'&&inCell){
          const text=node.getText(source)
-         const namedEntry=/projectLink\(p\.project_id\)|aria-expanded=\{shown\}|eventTime\(e\)|setDraftRange\(a,b\)/.test(text)
+         const namedEntry=(file==='Units.tsx'&&text.includes('aria-label={"回看单元 "+x.id}')&&text.includes('onClick={()=>review(x.id)}'))||/projectLink\(p\.project_id\)|aria-expanded=\{shown\}|eventTime\(e\)|setDraftRange\(a,b\)/.test(text)
          assert.match(cls,namedEntry?/\blink-btn\b/:/\bbtn btn-sm\b/,file+' '+text.slice(0,100))
          assert.doesNotMatch(text,/>删除<\/button>/)
        }
@@ -1589,4 +1667,659 @@ async function checkVideoBatches(){
  }finally{Object.assign(React,hooks);api.postJsonRaw=post;api.getJson=get}
 }
 checkInlineActions()
-checkQueue().then(checkReviewRange).then(checkBatch).then(checkManualPreview).then(checkUnsavedForms).then(checkErrors).then(checkVideoBatches).catch(e=>{console.error(e);process.exitCode=1})
+checkQueue().then(checkReviewRange).then(checkBatch).then(checkManualPreview).then(checkUnsavedForms).then(checkErrors).then(checkVideoBatches).then(checkTrialActions).catch(e=>{console.error(e);process.exitCode=1})
+
+// W37–41. Supply the read-only workspace normally loaded by the page effect.
+function checkUnitPages(){
+ const previous=ctx, original=React.useState
+ const {UnitsPage,unitCsv,agreementCsv,compareBatches,trialTime,matchRate,sampleIssue,availableRanges,billAmount,expenseSummary,reviewQueue,nextUncoded,taskStage}=req('./src/pages/Units')
+ const units=[1,2].map(id=>({id:String(id),start:1000*id,end:1000*(id+1),records:[
+   {id:'o'+id,t:1000*id,actor:'student',kind:'audio',text:'口述样例',source:'test'}]}))
+ const batch={id:'r',model:'=fixture',purpose:'校准',sample:['1','2'],answers:{'1':[]},reviews:{},
+   at:'2026-12-23T00:00:00Z',stats:{total:2,paired:1,overall:.5,agreement:1,exact:1,metrics:[],
+   detail:[{id:'1',match:true,missing:false,lost:[],extra:[]},{id:'2',match:false,missing:true,lost:[],extra:[]}]}}
+ const data={set_id:'set',units,auto:[1000,2000],cuts:[1000,2000],book:base.book,policy:{},runs:[],human:{},locked:false}
+ const workspace={data,models:[],versions:[{set_id:'set',created_at:batch.at}]}
+ function page(mode,preview){
+   let first=true,afterCuts=false
+   React.useState=initial=>{
+     if(first){first=false;return original(workspace)}
+     if(afterCuts){afterCuts=false;assert.equal(initial,undefined);return original({preview})}
+     if(preview&&initial===preview.cuts.map(t=>req('./src/components/Timeline').rangeClock(t)).join(', '))afterCuts=true
+     return original(initial)
+   }
+   return view(UnitsPage,{mode})
+ }
+ try{
+   ctx={...previous,state:normalizeState({...base,files:[],media:false}),route:{path:'units',params:new URLSearchParams()}}
+   workspace.data=null
+   for(const current of [null,data]){
+     workspace.data=current
+     const start=page('units')
+     assert.match(start,/上传研究资料/);assert.match(start,/选择交互单元/)
+     assert.doesNotMatch(start,/试编流程|锁定人工编码|生成交互资料/)
+   }
+   ctx.route.params=new URLSearchParams("source=upload")
+   assert.match(page('units'),/当前服务版本不支持/);assert.doesNotMatch(page('units'),/type="file"/)
+   workspace.uploads=[]
+   ctx.state.demo=true
+   assert.match(page('units'),/虚构示例不接收/)
+   ctx.state.demo=false
+   const enabledBook=ctx.state.book
+   ctx.state.book=[]
+   assert.match(page('units'),/前往编码体系/)
+   ctx.state.book=enabledBook
+   assert.match(page('units'),/选择文件/);assert.match(page('units'),/人工编码/)
+   ctx.route.params=new URLSearchParams("set=trial")
+   workspace.data={...data,self_supplied:true,auto:[],units:[{id:"1",records:[{id:"entry",text:"测试正文"}]}]}
+   const textTrial=page("units")
+   assert.match(textTrial,/自备资料 · 单元 1/);assert.match(textTrial,/测试正文/)
+   assert.doesNotMatch(textTrial,/原片|录屏|NaN|undefined|待核消息/)
+   assert.match(unitCsv(workspace.data),/"1","","","未提交"/)
+   workspace.data=null
+   ctx.route.params=new URLSearchParams("source=existing")
+   console.log("PASS W62 source choice, upload, untimed trial and CSV")
+   const empty=page('units')
+   assert.match(empty,/前往交互单元划分/)
+   assert.doesNotMatch(empty,/选择对话|生成交互资料|试编流程/)
+   const prep=page('prepare')
+   assert.match(prep,/交互单元划分/)
+   assert.doesNotMatch(prep,/试编流程|人工编码|试编码|辅助编码|编码方式/)
+   workspace.data={...data,segmentation_only:true,book:[],start:0,end:3000}
+   const saved=page('prepare')
+   assert.match(saved,/已划分 2 个交互单元/)
+   assert.match(saved,/调整划分/)
+   workspace.versions.unshift({set_id:'new',created_at:batch.at})
+   assert.match(page('prepare'),/正在查看历史划分/)
+   assert.doesNotMatch(page('prepare'),/查看学生分析/)
+   workspace.versions.shift()
+   assert.doesNotMatch(saved,/试编流程|选择对话|已提交|未提交|保存划分|开始试编码/)
+   const begin=page('units')
+   assert.match(begin,/开始试编码/)
+   assert.match(begin,/参考线 89%，目标 90%/)
+   assert.doesNotMatch(begin,/调整划分|准备材料|选择对话|辅助编码/)
+   assert.match(page('agreement'),/开始辅助编码/)
+   workspace.data=null
+   console.log("PASS W61 separate preparation, saved timeline, trial and assistance entry")
+   assert(prep.indexOf('选择对话')<prep.indexOf('任务时段'))
+   assert.match(prep,/<details class="iu-tools"><summary>补录、校对与格式说明/)
+   assert.match(prep,/任务时段/);assert.doesNotMatch(prep,/role="slider"/)
+   ctx.state=normalizeState({...base,demo:true,duration:1800})
+   const timed=page('prepare')
+   assert.match(timed,/<details class="iu-wide iu-range"><summary>在时间轴上选段/)
+   assert.match(timed,/调整起点/);assert.match(timed,/调整终点/);assert.match(timed,/00:30:00/)
+   assert.match(timed,/从起点取时长/);assert.doesNotMatch(timed,/<select/)
+   ctx.state=normalizeState({...base,files:[],media:false})
+   assert.equal(trialTime('01:23:45.123'),5025123)
+   assert.equal(trialTime('-0.125',true),-125)
+   assert.equal(trialTime('90'),90000)
+   for(const v of ['','1:61','00:60:00','-1','5.1:12','00:00:01.0009'])assert(Number.isNaN(trialTime(v)))
+   assert.equal(matchRate(1999/2499),'79.992%')
+   assert.equal(matchRate(.8),'80.0%')
+   assert(sampleIssue(data,'校准',2,1));assert(!sampleIssue(data,'校准',1,2))
+   for(const label of ['录音转文字','识别屏幕操作','生成交互资料','直接粘贴对话','将对话文件拖到这里','补录操作和口述','WorkBuddy']) assert(prep.includes(label))
+   const excerpt={...data,start:3000,end:9000,offset:1000,cuts:[4000],auto:[4000],anchor:'10:00:00',
+     sync:{first:1000,last:5000,last_clock:'10:00:04',reversed:0,uncertain:1},video:{media_id:'v'},
+     inputs:[{clock:'10:00:03',role:'student',content:'问题',start_ms:3000,order:2}],
+     units:[{id:'1',start:4000,end:9000,records:[{id:'input-3',clock:'10:00:04',t:5000,actor:'ai',
+       kind:'chat',text:'回复',source:'WorkBuddy',order:3,uncertain:true}]}]}
+   workspace.data=excerpt
+   ctx.route.params=new URLSearchParams('set=set&edit=1')
+   const reseg=page('prepare',excerpt)
+   assert.match(reseg,/<details class="iu-wide"><summary>查看或编辑已载入的对话<\/summary>[^]*?10:00:03/)
+   assert.match(reseg,/学生第一次发送消息的时间（录屏）/)
+   assert.match(reseg,/回复归属待核对 1 条/)
+   assert.doesNotMatch(reseg,/逆序的消息 0 条|无时标记录 0 条/)
+   assert.match(reseg,/在这里切开/)
+   assert.match(reseg,/disabled="">合并下一段/)
+   const textOnly={...excerpt,video:undefined,sync:{...excerpt.sync,uncertain:0}}
+   workspace.data=textOnly
+   const noRecording=page('prepare',textOnly)
+   assert.match(noRecording,/首次发送的相对时间/)
+   assert.doesNotMatch(noRecording,/本次导入涉及逆序/)
+   workspace.data=excerpt
+   assert.match(reseg,/<details class="iu-inputs"><summary>修改时段与材料/)
+   assert.match(prep,/<details class="iu-inputs" open=""/)
+   assert.match(reseg,/原会话首次发送 10:00:00 → 00:00:01/)
+   assert.match(reseg,/首次发送早于本段起点/)
+   assert.match(reseg,/原序 3 · 10:00:04 · 回复归属待核对/)
+   assert.match(reseg,/待核消息 1 条/)
+   assert.match(reseg,/disabled="">保存划分/)
+   assert.match(reseg,/已核对同一学生、同一任务及首末时间/)
+   workspace.data=data
+   ctx.route.params=new URLSearchParams("source=existing")
+   console.log("PASS W46 excerpt clock, original order, pending reply and alignment guard")
+   const unit=page('units')
+   assert.match(unit,/aria-current="step">[^]*?<span>人工编码/)
+   workspace.data={...data,book:[]}
+   assert.match(page('units'),/使用当前编码表/)
+   workspace.data=data
+   const longUnits=Array.from({length:9},(_,i)=>({...units[0],id:String(i+1)}))
+   workspace.data={...data,units:longUnits}
+   for(const [target,first] of [[1,1],[5,3],[9,5]]){
+     ctx.route.params=new URLSearchParams("unit="+target)
+     const panel=page('units').split('<aside class="iu-list"')[1].split('</aside>')[0]
+     assert.match(panel,/aria-label="跳转单元"/)
+     assert.equal((panel.match(/class="iu-unit"/g)||[]).length,5)
+     assert(panel.includes('aria-pressed="true"><strong>单元 '+target+'<'))
+     assert(panel.includes('<strong>单元 '+first+'<'))
+   }
+   ctx.route.params=new URLSearchParams("source=existing")
+   workspace.data={...data,units:longUnits,locked:true}
+   assert.doesNotMatch(page('agreement'),/disabled=""[^>]*>连续选 3 个/)
+   workspace.data.usage={'验证':['2']}
+   assert.match(page('agreement'),/disabled=""[^>]*>连续选 3 个/)
+   workspace.data=data
+   assert.match(unit,/口述样例/);assert.match(unit,/没有可关联的原片/)
+   assert.doesNotMatch(unit,/待核消息|<video/)
+   assert.doesNotMatch(unit.split('<aside class="iu-list"')[1].split('</aside>')[0],/00:00:/)
+   assert(unit.indexOf('口述样例')<unit.indexOf('事件 1 定码'))
+   assert.doesNotMatch(unit,/class="link-btn" disabled="">00:00:01/)
+   assert.doesNotMatch(unit,/锁定人工编码/);assert.doesNotMatch(unit,/fixture/)
+   assert.match(page('agreement'),/独立完成/)
+   const params=new URLSearchParams()
+   for(const f of ['Review','Sources','Export'])assert(!fs.readFileSync(req.resolve('./src/pages/'+f),'utf8').includes('navigate("units")'))
+   assert.equal(taskStage("units",null,params),"empty")
+   assert.equal(taskStage("units",data,params),"units")
+   data.human={'1':[]}
+   assert.equal(nextUncoded(data),1)
+   assert.match(page('units'),/aria-pressed="true"><strong>单元 2<\/strong>/)
+   assert.equal(nextUncoded({...data,human:{'2':[]}},1),0)
+   data.human={'1':[],'2':[]}
+   const ready=page('units')
+   assert.match(ready,/锁定人工编码/)
+   assert.doesNotMatch(ready,/保存人工编码|保存并下一单元/)
+   data.locked=true
+   assert.equal(taskStage("units",data,params),"agreement")
+   assert.equal(taskStage("units",data,new URLSearchParams("read=1")),"units")
+   assert.equal(taskStage("units",data,new URLSearchParams("unit=1&run=r")),"units")
+   assert.doesNotMatch(page('agreement'),/aria-label="结果来源"/)
+   workspace.models=[{config_id:"mock",name:"模拟",model_id:"mock"}]
+   const create=page('agreement')
+   for(const field of ['起始单元','结束单元','样本用途'])assert(create.includes('aria-label="'+field+'"'))
+   assert(!create.includes('<select'));assert.match(create,/请选择结束单元/);assert.doesNotMatch(create,/保存并对照|选择 JSON 文件|结果来源/)
+   workspace.data={...data,units:[units[0]]}
+   const selected=page('agreement')
+   assert.match(selected,/不调用模型/);assert.match(selected,/选择 JSON 文件/)
+   assert.match(selected,/aria-label="结果来源"/);assert.match(selected,/disabled="">保存并对照/)
+   workspace.data={...workspace.data,usage:{'验证':['1']}}
+   assert.match(page('agreement'),/已用于独立验证/)
+   assert.doesNotMatch(page('agreement'),/选择 JSON 文件|保存并对照/)
+   workspace.data=data
+   assert.doesNotMatch(create,/账单金额|本批费用|登记费用|实际金额/)
+   data.runs=[batch]
+   const html=page('agreement')
+   assert.match(html,/导出一致性 CSV/);assert.match(html,/批次与费用/)
+   assert.match(html,/校准样本一致率 50.0%/)
+   assert.doesNotMatch(html,/AI 编码准确率|目标 90%/)
+   workspace.data={...data,runs:[{...batch,purpose:'验证'}]}
+   assert.match(page('agreement'),/AI 编码准确率 50.0%/)
+   workspace.data=data
+   assert.doesNotMatch(html,/保存并对照/)
+   assert(!html.includes('<th>操作</th>')&&!html.includes('回看与复核'))
+   assert(!html.includes('aria-label="回看单元 2"'))
+   assert.equal((html.match(/class="btn btn-primary"/g)||[]).length,1)
+   assert.match(html,/更多操作/)
+   assert.match(html,/人工编码<\/span><strong>无编码<\/strong>.*AI 编码<\/span><strong>未返回/)
+   workspace.data={...data,human:{...data.human,'2':[{codes:['X'],note:""}]}}
+   assert.match(page("agreement"),/人工编码<\/span><strong>观察项/)
+   workspace.data=data
+   assert.match(html,/参与比较的单元.*完全一致.*不一致.*AI 未返回.*<td>2<\/td><td>1<\/td><td>0<\/td><td>1<\/td>/)
+   assert.match(html,/未返回的单元计入总数/)
+   assert.match(html,/<details class="iu-tools iu-breakdown"><summary>逐条对比/)
+   assert.match(html,/<details class="iu-tools"><summary>一致率、逐指标统计与计算说明<\/summary><div class="iu-stats"/)
+   assert(html.indexOf('核对差异')<html.indexOf('编码完全一致率'))
+   assert.match(html,/核对差异/);assert.match(html,/待核对|待复核/)
+   assert.deepEqual(reviewQueue(batch),['2'])
+   assert.deepEqual(reviewQueue({...batch,reviews:{2:{status:'草稿'}}}),['2'])
+   for (const status of ['不纳入','通过复核'])assert.deepEqual(reviewQueue({...batch,reviews:{2:{status}}}),[])
+   assert.deepEqual(reviewQueue({...batch,stats:undefined}),['1','2'])
+   assert.equal(billAmount("0"),0);assert.equal(billAmount("0.0001"),.0001)
+   for(const v of [""," ","3元","-1","1e4","NaN","0x10","1000001","Infinity"])assert.equal(billAmount(v),null)
+   assert.deepEqual(expenseSummary([batch]),{recorded:null,missing:1})
+   assert.deepEqual(expenseSummary([{cost:0}]),{recorded:0,missing:0})
+   assert.deepEqual(expenseSummary([{cost:.1},{cost:.2},batch]),{recorded:.3,missing:1})
+   assert.match(page('units'),/核对差异/)
+   ctx.route.params=new URLSearchParams('all=1')
+   assert.match(page('agreement'),/<td>一致<\/td>/)
+   assert.match(page('agreement'),/aria-label="回看单元 1"/)
+   assert.doesNotMatch(html,/<td>一致<\/td>/)
+   ctx.route.params=params
+   console.log('PASS W51 stage, resume, single primary action, review queue, import and billing separation')
+   console.log("PASS W50 task clock, range controls, sample choices and threshold precision")
+   assert.match(html,/返回覆盖率 50.0%/)
+   data.usage={'校准':['1','2'],'验证':['2']}
+   const conflict=page('agreement')
+   ctx.route.params=new URLSearchParams('new=1')
+   assert.match(page('agreement'),/可选范围 1/)
+   ctx.route.params=params
+   assert.match(sampleIssue(data,'校准',1,2),/单元 2 已用于独立验证/)
+   assert.equal(availableRanges(data,'验证'),'无')
+   assert.equal(availableRanges({...data,units:[1,2,3,4,5].map(id=>({id:String(id)}))},'校准'),'1、3–5')
+   assert.match(conflict,/校准与验证时段重叠/)
+   assert.equal(compareBatches(data,batch,"").group.length,0)
+   assert.match(agreementCsv(data),/校准与验证时段重叠/)
+   delete data.usage
+   const noReply={...batch,id:'missing',answers:{},stats:{...batch.stats,paired:0,exact:0,overall:0,agreement:null}}
+   assert.equal(compareBatches({...data,runs:[noReply]},noReply,"0").group.length,0)
+   const recorded={...batch,cost:2.71,prompt:'private prompt',reviews:{1:{status:'草稿',events:[],empty:false}},
+     stats:{...batch.stats,total:4,paired:3,overall:.25,agreement:1/3,metrics:[{code:'X',tp:1,fn:1,fp:1,tn:0,precision:.5,recall:.5,f1:.5,kappa:-.5}]}}
+   const report=agreementCsv({...data,runs:[recorded,noReply]})
+   assert(report.startsWith("\ufeff")&&report.includes("'=fixture")&&!report.includes('private prompt')&&!report.includes('口述样例'))
+   const lines=report.slice(1).split("\r\n").map(s=>s.slice(1,-1).split('","'))
+   assert(lines.length===4&&lines.every(row=>row.length===30))
+   assert.deepEqual(lines[1].slice(11,19),['4','3','1','0.75','1','0.25',String(1/3),'2.71'])
+   assert.equal(lines[2].at(-2),'-0.5')
+   assert.equal(lines[3][17],'')
+   assert.equal((report.match(/2\.71/g)||[]).length,1)
+   const detail=unitCsv(data,recorded)
+   assert.equal((detail.match(/2\.71/g)||[]).length,1)
+   assert.match(detail,/未定码/)
+   console.log("PASS W47–48 usage conflicts, missing answers, agreement export and nonduplicated costs")
+
+   assert.match(html,/编码完全一致/);assert.match(html,/50.0%/);assert.match(html,/100.0%/)
+   ctx.route.params=new URLSearchParams("run=r&unit=2")
+   assert.match(page('units'),/分歧原因/)
+   const flagged={...excerpt.units[0].records[0],reversed:true,t:2500}
+   workspace.data={...data,units:[units[0],{...units[1],records:[flagged]}]}
+   const warningPage=page('units')
+   assert.equal((warningPage.match(/待核消息/g)||[]).length,1)
+   assert.match(warningPage,/单元 2 · 待复核.*待核消息 1 条/)
+   assert.match(warningPage,/时钟逆序，待核对 · 回复归属待核对/)
+   assert.match(warningPage,/请对照原序核实/)
+   workspace.data=data
+   console.log('PASS W52 unit-only warning counts, dual flags, status and no media')
+   const reviewBatch={...batch,sample:['4','5','6'],reviews:{6:{status:'草稿',events:[],empty:false}}}
+   workspace.data={...data,units: Array.from({length:6},(_,i)=>({...units[0],id:String(i+1)})),runs:[reviewBatch]}
+   ctx.route.params=new URLSearchParams('run=r&unit=6')
+   const statusPage=page('units')
+   assert.match(statusPage,/<details class="iu-muted"><summary>还有 1 个单元待核对<\/summary>本批 3 个单元.*待复核 2 · 草稿 1/)
+   assert.doesNotMatch(statusPage,/不纳入 0|通过复核 0/)
+   assert.match(statusPage,/单元 2 · 未抽取/);assert.match(statusPage,/单元 6 · 草稿/)
+   ctx.route.params=new URLSearchParams('run=r&unit=1')
+   assert.match(page('units'),/单元 1 · 未抽取/)
+   assert.doesNotMatch(statusPage,/已提交人工编码/)
+   assert.match(unitCsv(workspace.data,reviewBatch),/未定码/)
+   workspace.data=data
+   ctx.route.params=new URLSearchParams("run=r&unit=2")
+   console.log('PASS W50 review progress uses only selected units and distinguishes drafts')
+   assert.match(page('units'),/单元来源与判断历史/)
+   ctx.route.params=new URLSearchParams("source=existing")
+   data.runs.push({...batch,id:"other"})
+   assert.match(page('agreement'),/部分批次未填费用/)
+   data.runs.pop()
+   const csv=unitCsv(data,batch)
+   assert(!csv.includes("口述样例")&&csv.includes("单元编号")&&csv.includes("分歧原因"))
+   const runs=[.6,.8,.9,.9,.7].map((score,i)=>({...batch,id:String(i),cost:[1,2,3,3,2][i],stats:{...batch.stats,overall:score}}))
+   const fixture={...data,runs:[...runs,{...runs[0],sample:["1"]},{...runs[0],purpose:"验证"}]}
+   const malformed={...runs[0],answers:{1:[{codes:[]}]}}
+   assert.equal(compareBatches({...fixture,runs:[malformed,...runs,noReply]},batch,"80").group.length,5)
+   assert.equal(compareBatches(fixture,malformed,"80").group.length,0)
+   const near={...runs[0],stats:{...batch.stats,total:2499,paired:2499,exact:1999,overall:1999/2499}}
+   assert.equal(compareBatches({...fixture,runs:[near]},near,"80").cheapest.length,0)
+   const ranked=compareBatches(fixture,batch,"80")
+   assert.equal(ranked.group.length,5)
+   assert.deepEqual(ranked.best,[runs[2],runs[3]])
+   assert.deepEqual(ranked.middle,[runs[1]])
+   assert.deepEqual(ranked.cheapest,[runs[1]])
+   assert.equal(compareBatches(fixture,batch,"").cheapest.length,0)
+   runs[3].cost=null
+   assert.equal(compareBatches(fixture,batch,"80").complete,false)
+   assert.equal(compareBatches({...fixture,assisted:true},batch,"80").group.length,0)
+   console.log("PASS W45 same sample, price, thresholds, ties, missing costs, CSV minimization")
+   assert(csv.includes("'=fixture"));assert(csv.includes('无编码'));assert(csv.includes('未返回'))
+   data.assisted=true;data.locked=false;data.human={};delete batch.stats
+   ctx.route.params=new URLSearchParams("source=existing")
+   assert.match(page('units'),/当前版本用于辅助编码/)
+   assert.doesNotMatch(page('units'),/开始试编码|预览发送内容/)
+   const assisted=page('agreement')
+   assert.doesNotMatch(assisted,/导出一致性 CSV/)
+   assert.equal(agreementCsv(data),'')
+   assert.doesNotMatch(assisted,/<span>人工编码<|<span>AI 对照</)
+   assert.match(assisted,/<span>辅助复核</)
+   assert.doesNotMatch(assisted.split('class="iu-compare"')[1].split('class="iu-head"')[0],/人工编码/)
+   console.log('PASS W57 material entry, unit window, sample shortcuts and pending comparison')
+   console.log('PASS W56 stage hints, book recovery, sample gates, missing results, collapsed statistics and assisted path')
+   assert.match(assisted,/不计一致性/);assert.doesNotMatch(assisted,/trial-counts|已配对一致率|编码完全一致|Kappa/)
+   assert.match(unitCsv(data,batch),/非独立/)
+   ctx.route.params=new URLSearchParams("run=r&unit=2")
+   assert.match(page('units'),/保存草稿/)
+   const css=fs.readFileSync(req.resolve('./src/style.css'),'utf8')
+   assert.match(css,/\.iu :focus-visible/)
+   assert.match(css,/@media\(max-width:830px\)[^]*?\.iu-grid/)
+   assert.match(css,/\.iu-panel [^{]*\{[^}]*var\(--bg2\)/)
+   console.log("PASS W37–41 timeline, unavailable media, lock state, mixed labels, CSV, assisted separation and responsive styles")
+ }finally{React.useState=original;ctx=previous}
+}
+checkUnitPages()
+
+// W51: exercise the component handlers without opening the user's file chooser or saving files.
+async function checkTrialActions(){
+ const {UnitsPage,unitCsv,agreementCsv}=req('./src/pages/Units')
+ const {File,resolveObjectURL}=require('node:buffer')
+ const previous=ctx,doc=global.document
+ const hooks={useState:React.useState,useRef:React.useRef,useEffect:React.useEffect}
+ const units=['1','2'].map(id=>({id,start:Number(id)*1000,end:Number(id)*1000+1000,records:[]}))
+ const data={set_id:'set',units,auto:[1000,2000],cuts:[1000,2000],book:base.book,policy:{},runs:[],locked:true,
+   human:{'1':[{codes:['X']}],'2':[{codes:['X']}]}}
+ const ws={data,models:[],versions:[{set_id:'set'}]}
+ const notices=[],routes=[],calls=[],downloads=[]
+ const walk=n=>Array.isArray(n)?n.flatMap(walk):n?.props?[n,...walk(n.props.children)]:[]
+ let values=[],cursor=0
+ const draw=(node,more={})=>{cursor=0;return walk(node.type({...node.props,...more}))}
+ function pageChild(name,path='units?set=set'){
+   const [mode,params]=path.split('?')
+   ctx.route={path:mode,params:new URLSearchParams(params)}
+   values=[ws]
+   const child=draw({type:UnitsPage,props:{mode}}).find(n=>n.type.name===name)
+   assert(child,name);values=[]
+   return child
+ }
+ const save=async(body,done)=>{
+   calls.push(body)
+   if(body.action==='review')data.runs[0].reviews[body.unit]=body
+   if(body.action==='cost')data.runs[0].cost=body.cost
+   done('set')
+ }
+ try{
+   ctx={state:normalizeState(base),route:{},navigate:path=>routes.push(path),toast:s=>notices.push(s)}
+   React.useEffect=()=>{}
+   React.useRef=current=>({current})
+   React.useState=initial=>{
+     const i=cursor++
+     if(!(i in values))values[i]=typeof initial==='function'?initial():initial
+     return [values[i],v=>{values[i]=typeof v==='function'?v(values[i]):v}]
+   }
+   const list=Array.from({length:7},(_,i)=>({...units[0],id:String(i+1),records:i===0?[{id:'m',kind:'chat',uncertain:true}]:[]}))
+   const checkJump=pageChild('Bench','units?unit=7')
+   const jumpTimeline=draw(checkJump).find(n=>n.type.name==='Timeline')
+   values=[]
+   const jump=draw(jumpTimeline,{data:{...data,units:list},index:6,statuses:new Map([['7','草稿']])}).find(n=>n.props['aria-label']==='跳转单元')
+   assert.match(jump.props.children[0].props.children,/单元 1 · 未抽取 · 待核消息 1 条/)
+   assert.match(jump.props.children[6].props.children,/单元 7 · 草稿/)
+   console.log('PASS W57 jump list carries offscreen evidence warnings and draft status')
+   const prep=pageChild('Prepare','prepare?new=1')
+   const prepare=()=>draw(prep)
+   const drop=(...files)=>prepare().find(n=>n.props.onDrop).props.onDrop({preventDefault(){},dataTransfer:{files}})
+   const message=()=>prepare().find(n=>n.props.placeholder?.includes('WorkBuddy')).props
+   const firstFile=new File(['00:01 学生 示例'],'one.txt')
+   const secondFile=new File(['00:02 学生 新示例'],'two.txt')
+   await drop(firstFile,secondFile)
+   assert.equal(message().value,'')
+   assert.match(notices.pop(),/一份对话文件/)
+   await drop(firstFile)
+   assert.equal(message().value,'00:01 学生 示例')
+   message().onChange({target:{value:'00:03 学生 手动输入'}})
+   await drop(secondFile)
+   const replacement=()=>prepare().find(n=>n.props.title==='替换当前输入')
+   assert(replacement())
+   replacement().props.onClose()
+   assert.equal(message().value,'00:03 学生 手动输入')
+   await drop(secondFile)
+   walk(replacement().props.footer).find(n=>n.props.children==='替换输入').props.onClick()
+   assert.equal(message().value,'00:02 学生 新示例')
+   prepare().find(n=>n.props.placeholder==='时:分:秒 或秒数').props.onChange({target:{value:''}})
+   assert(prepare().find(n=>n.props.children==='生成交互资料').props.disabled)
+   console.log('PASS W57 drop, reject multiple files, paste, replacement cancellation and empty end')
+   const form=pageChild('Experiment')
+   const fields=()=>draw(form,{save})
+   const choose=async file=>{
+     const target={files:file?[file]:[],value:'old'}
+     await fields().find(n=>n.props.type==='file').props.onChange({target})
+     if(file)assert.equal(target.value,'')
+   }
+   const submit=()=>fields().find(n=>n.type==='button'&&n.props.children==='保存并对照').props
+   const quick=label=>fields().find(n=>n.props.children===label).props
+   assert(quick('连续选 3 个').disabled)
+   quick('只选这一个').onClick()
+   assert.equal(fields().find(n=>n.props['aria-label']==='结束单元').props.value,'1')
+   units.push({...units[1],id:'3'})
+   quick('连续选 3 个').onClick()
+   assert.equal(fields().find(n=>n.props['aria-label']==='结束单元').props.value,'3')
+   assert.equal(calls.length,0)
+   fields().find(n=>n.props['aria-label']==='结束单元').props.onChange('2')
+   units.pop()
+   fields().find(n=>n.props.placeholder==='填写实际使用的模型').props.onChange({target:{value:'fixture'}})
+   const input=text=>new File([text],'results.json',{type:'application/json'})
+   await choose(input('{"1":[]}'));await choose(null)
+   assert.equal(submit().disabled,false)
+   for(const bad of [input('  '),{text:async()=>{throw Error('read failed')}}]){
+     await choose(bad)
+     assert(fields().some(n=>n.props.role==='alert'))
+     assert.equal(submit().disabled,true);await submit().onClick();assert.equal(calls.length,0)
+     await choose(input('{"1":[]}'))
+   }
+   const raw='{"1":[], "2":[]}\n'
+   await choose(input(raw))
+   assert(!fields().some(n=>n.props.role==='alert'))
+   await submit().onClick()
+   assert.deepEqual([calls[0].action,calls[0].answers_json,calls[0].cost],['import',raw,null])
+   console.log('PASS W51 JSON file, cancellation, failed replacement, retry and raw body')
+   const batch={id:'run',model:'fixture',sample:['1','2'],answers:JSON.parse(raw),purpose:'校准',cost:.15,reviews:{},
+     stats:{total:2,paired:2,exact:0,agreement:0,overall:0,metrics:[],
+       detail:units.map(({id})=>({id,missing:false,match:false,lost:['X'],extra:[]}))}}
+   data.runs.push(batch)
+   data.usage={'校准':batch.sample,'验证':[]}
+   const bench=pageChild('Bench','units?run=run&unit=1&all=1')
+   const editor=()=>draw(bench,{save})
+   const timeline=editor().find(n=>n.type.name==='Timeline')
+   const video={currentTime:0}
+   ctx.state.files=[{media_id:'v',sha256:'match'}]
+   const evidence=[500,1456].map(t=>({id:String(t),kind:'audio',actor:'student',text:'test',t}))
+   const showVideo=sha256=>draw(timeline,{data:{...data,video:{media_id:'v',sha256},units:[{...units[0],records:evidence}]}})
+   React.useRef=()=>({current:video})
+   assert(!showVideo('wrong').some(n=>n.type==='video'))
+   const pane=showVideo('match')
+   assert(pane.some(n=>n.type==='video'&&n.props.src.endsWith('/media/v')))
+   const stamps=pane.filter(n=>n.props.className==='link-btn')
+   stamps[0].props.onClick();assert.equal(video.currentTime,1)
+   stamps[1].props.onClick();assert.equal(video.currentTime,1.456)
+   React.useRef=current=>({current})
+   console.log('PASS W52 matching video only, cross-boundary evidence and millisecond seek')
+   const decide=label=>editor().find(n=>n.type==='button'&&n.props.children===label).props
+   assert(!editor().some(n=>n.props['aria-label']==='复核状态'))
+   assert.equal(decide('通过复核').disabled,true)
+   await decide('保存草稿').onClick()
+   assert.equal(calls[1].status,'草稿');assert.equal(routes.length,0)
+   await decide('不纳入').onClick()
+   assert.equal(calls[2].unit,'1');assert.equal(calls[2].status,'不纳入')
+   assert.equal(routes.length,0)
+   assert.equal(decide('通过复核').disabled,true)
+   editor().find(n=>n.props.type==='checkbox').props.onChange({target:{checked:true}})
+   assert.equal(decide('通过复核').disabled,false)
+   await decide('通过复核').onClick()
+   assert.deepEqual([calls[3].unit,calls[3].empty,calls[3].status,routes[0]],['2',true,'通过复核','agreement?set=set&run=run&all=1'])
+   assert.equal(batch.stats.exact,0)
+   console.log('PASS W51 two consecutive reviews, explicit blank, final navigation and retained filter')
+   const results=pageChild('Results',routes[0])
+   const resultNodes=draw(results)
+   const actions=resultNodes.find(n=>n.type.name==='MoreActions')
+   assert(actions.props.primary)
+   const spare={...data,units:[...units,{id:'3',start:3000,end:4000,records:[]}],human:{...data.human,'3':[]}}
+   assert(draw(results,{data:spare}).some(n=>n.props.children==='选择验证样本'))
+   values=[]
+   global.document={createElement(tag){
+     assert.equal(tag,'a')
+     return {click(){downloads.push({name:this.download,file:resolveObjectURL(this.href)})}}
+   }}
+   for(const [label,name,text] of [['导出一致性 CSV','一致性_set.csv',agreementCsv(data)],['导出单元 CSV','交互单元_set_run.csv',unitCsv(data,batch)]]){
+     const buttons=draw(actions).filter(n=>n.type==='button'&&n.props.children===label)
+     assert.equal(buttons.length,1)
+     buttons[0].props.onClick()
+     const download=downloads.at(-1)
+     assert.equal(download.name,name)
+     assert.match(download.file.type,/^text\/csv/)
+     assert.deepEqual(Buffer.from(await download.file.arrayBuffer()),Buffer.from(text))
+   }
+   assert.equal(downloads.length,2)
+   assert.deepEqual(notices,[])
+   console.log('PASS W51 unique export controls, CSV names, MIME types and bytes')
+   const expenses=resultNodes.find(n=>n.type.name==='Expenses')
+   values=[]
+   batch.cost=null
+   const costs=()=>draw(expenses,{save})
+   const register=()=>costs().find(n=>n.props.children==='登记费用')
+   const modal=()=>costs().find(n=>n.props.title==='登记服务商账单')
+   const confirm=()=>walk(modal().props.footer).find(n=>n.props.className==='btn btn-primary').props
+   const fill=value=>costs().find(n=>n.props.inputMode==='decimal').props.onChange({target:{value}})
+   register().props.onClick();assert(confirm().disabled)
+   fill('3元');assert(confirm().disabled)
+   fill('0.0001');assert(!confirm().disabled)
+   modal().props.onClose();assert(!modal());assert.equal(calls.length,4)
+   register().props.onClick();assert(confirm().disabled)
+   fill('0');assert(!confirm().disabled);await confirm().onClick()
+   assert.deepEqual(calls[4],{action:'cost',run:'run',cost:0})
+   assert(!modal()&&!register());assert.equal(batch.stats.exact,0)
+   console.log('PASS W51 billing cancellation, invalid input, small amount and single zero bill')
+
+   // A three-turn session reopened with only the middle judgment already saved.
+   const trial={...spare,locked:false,runs:[],usage:{},human:{'2':[]}}
+   ws.data=trial
+   const humanPage=pageChild('Bench')
+   const writes=[]
+   const human=()=>draw(humanPage,{save:async(body,after)=>{
+     writes.push(body.action)
+     if(body.action==='human')trial.human[body.unit]=body.events
+     if(body.action==='lock')trial.locked=true
+     after('set')
+   }})
+   const button=label=>human().find(n=>n.type==='button'&&n.props.children===label)?.props
+   const current=()=>human().find(n=>n.type.name==='Timeline').props.index
+   const markEmpty=()=>human().find(n=>n.props.type==='checkbox').props.onChange({target:{checked:true}})
+   assert.equal(current(),0);assert(!button('锁定人工编码'))
+   assert(button('保存并下一单元').disabled)
+   markEmpty()
+   human().find(n=>n.type.name==='Timeline').props.pick(2)
+   human().find(n=>n.props.title==='当前单元尚未保存').props.onClose()
+   assert.equal(current(),0);assert(!button('保存并下一单元').disabled)
+   console.log('PASS W57 shortcut range only and guarded jump cancellation')
+   await button('保存并下一单元').onClick()
+   assert.equal(current(),2);assert(!button('锁定人工编码'))
+   markEmpty()
+   await button('保存人工编码').onClick()
+   assert(!button('保存人工编码'));assert(button('锁定人工编码'))
+   const lockDialog=()=>human().find(n=>n.props.title==='锁定人工编码').props
+   lockDialog().onClose()
+   assert.deepEqual(writes,['human','human'])
+   button('锁定人工编码').onClick()
+   await walk(lockDialog().footer).find(n=>n.props.children==='确认锁定').props.onClick()
+   assert.deepEqual(writes,['human','human','lock'])
+   assert.equal(routes.at(-1),'agreement?set=set')
+   assert(pageChild('Experiment',routes.at(-1)))
+   assert(pageChild('Bench','units?set=set&read=1'))
+   assert(!button('保存人工编码')&&!button('锁定人工编码'))
+   console.log('PASS W51 three turns, resume, skip submitted, final save, cancel, lock and read-only')
+ }finally{
+   Object.assign(React,hooks);ctx=previous;global.document=doc
+ }
+}
+
+// Media clock only. No browser decoding or recording access.
+function checkUnitPlayback(){
+ const {bindUnitPlayback,bindRecording,editedCuts}=req('./src/pages/Units')
+ const previous=global.window
+ let serial=0
+ const timers=new Map()
+ const video=Object.assign(new EventTarget(),{
+   currentTime:0,readyState:0,paused:true,seeking:false,playbackRate:1,
+   fire(name){this.dispatchEvent(new Event(name))},
+   pause(){this.paused=true;this.fire('pause')},
+   play(){this.paused=false;this.fire('play')}
+ })
+ try{
+   global.window={...previous,clearTimeout:id=>timers.delete(id),setTimeout:(fn,delay)=>{
+     timers.set(++serial,{fn,delay});return serial
+   }}
+   const clear=bindUnitPlayback(video,1250,5250)
+   video.readyState=1;video.fire('loadedmetadata')
+   assert.equal(video.currentTime,1.25)
+   video.play()
+   assert.equal(timers.get(serial).delay,4000)
+   video.currentTime=2.25;video.playbackRate=2;video.fire('ratechange')
+   assert.equal(timers.get(serial).delay,1500);assert.equal(timers.size,1)
+   video.seeking=true;video.currentTime=.5;video.fire('seeking')
+   assert.equal(video.currentTime,1.25);assert.equal(timers.size,0)
+   video.seeking=false;video.fire('seeked')
+   video.currentTime=5.3;timers.get(serial).fn()
+   assert(video.paused);assert.equal(video.currentTime,5.25);assert.equal(timers.size,0)
+   video.paused=false;video.fire('timeupdate');video.fire('seeked')
+   assert(!video.paused)
+   video.fire('play');assert.equal(video.currentTime,1.25)
+   video.currentTime=8;video.fire('seeking');assert(video.paused)
+   assert.equal(video.currentTime,5.25)
+   video.play();clear();assert(video.paused);assert.equal(timers.size,0)
+   const finish=bindUnitPlayback(video,5250,9000)
+   video.play();video.currentTime=6;video.fire('timeupdate')
+   assert(!video.paused);assert.equal(timers.size,1)
+   video.pause();assert.equal(timers.size,0)
+   finish();video.currentTime=10;video.fire('timeupdate')
+   assert.equal(video.currentTime,10)
+   const original=[1250,5250]
+   const split=editedCuts(original,0,5250,2000)
+   assert.deepEqual(split,[1250,2000,5250])
+   assert.deepEqual(editedCuts(split,0,2000),original)
+   assert.equal(editedCuts(original,0,5250,5250),undefined)
+   assert.equal(editedCuts(original,1,8000),undefined)
+   const sound=Object.assign(new EventTarget(),{paused:true,currentTime:0,play(){this.paused=false;return Promise.resolve()},pause(){this.paused=true}})
+   Object.assign(video,{currentTime:1.25,volume:.65,muted:false,playbackRate:1})
+   const unbind=bindRecording(video,sound,{start:0,end:2400},2000,()=>assert.fail('playback'))
+   video.play();video.fire('playing');assert(video.muted&&sound.paused)
+   assert.equal(timers.size,1);assert.equal(timers.get(serial).delay,750)
+   video.currentTime=2.5;timers.get(serial).fn();assert(!sound.paused);assert.equal(sound.currentTime,.5)
+   video.playbackRate=2;video.fire('ratechange');assert.equal(sound.playbackRate,2)
+   assert(Math.abs(timers.get(serial).delay-950)<.01)
+   video.fire('waiting');assert(sound.paused);assert.equal(timers.size,0);video.fire('playing');assert(!sound.paused)
+   video.fire('seeking');assert(sound.paused);video.currentTime=3;video.fire('seeked');assert.equal(sound.currentTime,1)
+   video.currentTime=4.4;timers.get(serial).fn();assert(sound.paused);assert.equal(timers.size,0)
+   video.currentTime=3;video.fire('timeupdate');video.pause();assert(sound.paused)
+   video.play();video.fire('playing');assert.equal(timers.size,1)
+   unbind();assert(!video.muted);assert.equal(timers.size,0);video.play();video.fire('playing');assert(sound.paused)
+   console.log('PASS W55 split, merge, offset, speed, buffering, seek, trim, pause, cleanup')
+   console.log('PASS W52 media clock, speed, bounds, replay, switch and cleanup')
+ }finally{global.window=previous}
+}
+checkUnitPlayback()
+
+{
+ const {verification,matchRate}=req('./src/pages/Units')
+ const sheet={locked:true,human:{1:[],2:[],3:[],4:[],5:[]}}
+ const batch={purpose:'验证',sample:Object.keys(sheet.human),answers:{1:[],2:[],3:[],4:[]},stats:{total:5,exact:4,paired:4}}
+ assert.equal(verification(sheet,batch),'低于 89%，未达到 90% 目标')
+ const sample=Array.from({length:100},(_,i)=>String(i+1))
+ const human=Object.fromEntries(sample.map(id=>[id,[]]))
+ for(const exact of [88,89,90,91,100]){
+   const run={purpose:'验证',sample,answers:human,stats:{total:100,exact,paired:100,overall:exact/100,metrics:[]}}
+   const result={locked:true,human,runs:[run]}
+   const verdict=verification(result,run)
+   assert.equal(verdict,exact>=90?'达到 90% 目标':exact===89?'达到 89%，未达到 90% 目标':'低于 89%，未达到 90% 目标')
+   assert(req('./src/pages/Units').agreementCsv(result).includes(verdict))
+ }
+ assert.equal(verification(sheet,{...batch,stats:{total:5,exact:3,paired:3}}),'低于 89%，未达到 90% 目标')
+ assert.match(verification(sheet,{...batch,purpose:'校准'}),/校准仅供/)
+ assert.match(verification({...sheet,assisted:true},batch),/不计一致性/)
+ for(const extra of [{locked:false},{human:{}},{usage:{校准:['4']}}])assert.equal(verification({...sheet,...extra},batch),'暂不判定')
+ assert.equal(verification(sheet,{...batch,stats:{total:5,exact:0,paired:0}}),'暂不判定')
+ assert.equal(matchRate(.88999999),'<89%')
+ assert.equal(matchRate(.89999999),'<90%')
+ assert.equal(matchRate(.9),'90.0%')
+ console.log('PASS W61 89/90 thresholds and CSV, W58, missing, calibration, isolation and precision')
+}
+
+{
+ const {mainRef,StudentEvidence}=req('./src/pages/Student')
+ const {studentPath}=req('./src/utils')
+ assert.equal(studentPath('T&1',{set_id:'set_A',unit:'2'}),'student?task=T%261&ref=set_A.2')
+ const a={take:1,unit:'1',status:'通过复核',run:'x',set_id:'a'}
+ const b={take:2,unit:'1',status:'待定码',set_id:'b'}
+ assert.equal(mainRef({refs:[b,a]}),a)
+ assert.equal(mainRef({refs:[{...a,status:'一致'},{...b,status:'草稿'}]}).status,'草稿')
+ assert.equal(mainRef({refs:[b,{...a,status:'待复核'}]}).status,'待复核')
+ const html=view(StudentEvidence,{round:{refs:[a,b],records:[
+  {take:1,t:0,actor:'student',kind:'chat',text:'虚构问题'},
+  {take:2,t:5000,actor:'student',kind:'screen',text:'虚构修改',available:false}]}})
+ assert.match(html,/虚构问题/);assert.match(html,/虚构修改/);assert.match(html,/原件待核对/)
+ const shell=fs.readFileSync(req.resolve('./src/components/AppShell'),'utf8')
+ assert.match(shell,/path: "student", label: "学生分析"/)
+ assert.doesNotMatch(shell,/path: "(review|runs)", label:/)
+ console.log('PASS W59 one queue item per interaction, multiple sources, missing media, shared navigation')
+}

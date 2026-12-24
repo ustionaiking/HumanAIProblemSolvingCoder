@@ -575,6 +575,16 @@ def clip_bounds(filters, duration_ms, demo, settings, *, audio_only=False):
     return start_ms, end_ms
 
 
+def audio_aligned(conn, sid, audio, video):
+    if not audio or not video or audio["state"] != "ready":
+        return False
+    row = one(conn, """SELECT delta_json FROM audit_log WHERE session_id=? AND entity_key=?
+                       AND action='media.aligned' ORDER BY audit_id DESC LIMIT 1""", (sid,audio["media_id"]))
+    alignment = json.loads(row["delta_json"]) if row else {}
+    return (alignment.get("video_id") == video["media_id"] and alignment.get("state") == "ready"
+            and alignment.get("offset_ms") == audio["offset_ms"])
+
+
 def state_payload(conn, session_id: str, reviewer_id: str) -> dict[str, Any]:
     ctx = session_context(conn, session_id, reviewer_id)
     work = workspace(conn, session_id, reviewer_id)
@@ -599,6 +609,10 @@ def state_payload(conn, session_id: str, reviewer_id: str) -> dict[str, Any]:
               "external": bool(m.get("storage_mode") == "external")} for m in media]
     video = next((m for m in media if m["kind"] == "video" and m["state"] != "archived"), None)
     audio = next((m for m in media if m["kind"] == "audio" and m["state"] != "archived"), None)
+    if audio:
+        for file in files:
+            if file["media_id"] == audio["media_id"]:
+                file["aligned"] = audio_aligned(conn, session_id, audio, video)
     duration_ms = (video or audio or {}).get("duration_ms") or 0
     settings = _settings_from_conn(conn)
     start_ms, end_ms = clip_bounds(work["filters"], duration_ms, ctx["demo"], settings, audio_only=not video)

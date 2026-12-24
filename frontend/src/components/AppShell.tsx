@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useApp, type RoutePath } from "../store";
-import { recordingVersion, reviewStatus, analysisPath, clipLabel, reviewWhole, reviewRecords } from "../utils";
+import { recordingVersion, analysisPath, clipLabel, reviewWhole } from "../utils";
 import {
   IconBook,
+  IconClip,
   IconChart,
   IconCheckCircle,
   IconCube,
@@ -14,7 +15,6 @@ import {
   IconHome,
   IconMoon,
   IconSliders,
-  IconPlay,
   IconSun,
   LogoMark,
 } from "./Icons";
@@ -33,6 +33,7 @@ const NAV_GROUPS: { id: string; icon: ReactNode; title: string; items: NavItem[]
     items: [
       { path: "home", label: "项目管理", icon: <IconHome size={17} /> },
       { path: "sources", label: "研究材料", icon: <IconFile size={17} /> },
+      { path: "prepare", label: "交互单元划分", icon: <IconClip size={17} /> },
     ],
   },
   {
@@ -40,8 +41,8 @@ const NAV_GROUPS: { id: string; icon: ReactNode; title: string; items: NavItem[]
     icon: <IconChart size={20} />,
     title: "研究分析",
     items: [
-      { path: "runs", label: "视频分析", icon: <IconPlay size={17} /> },
-      { path: "review", label: "编码工作台", icon: <IconCheckCircle size={17} /> },
+      { path: "units", label: "试编码", icon: <IconBook size={17} /> },
+      { path: "student", label: "学生分析", icon: <IconCheckCircle size={17} /> },
       { path: "export", label: "数据导出", icon: <IconDownload size={17} /> },
     ],
   },
@@ -137,7 +138,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     applyTheme(next);
   };
 
-  const current = route.path === "clips" ? "runs" : route.path === "transcript" ? "review" : route.path;
+  const current = route.path==="agreement" ? "units" : ["clips","runs","review","transcript"].includes(route.path) ? "student" : route.path;
   const selected = route.path==="home" && route.params.get("project");
   const outside = !!selected && selected!==state?.project_id;
   const project = outside ? "项目浏览" : state?.project || "未命名项目";
@@ -147,10 +148,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       (route.params.get("full")===state?.id || !!state && state.end<=state.start)) ||
     (route.path==="review" && !!state && reviewWhole(state,route.params)) ||
     (route.path==="export" && route.params.get("clip")!==state?.id);
-  const usePageScope=route.path==="review" || (route.path==="runs" && !route.params.has("analysis"));
-  const resume=state ? new URLSearchParams(analysisPath(state,"review").split("?")[1]) : new URLSearchParams();
-  const pendingCount=state && !outside ? reviewRecords(state,usePageScope ? fullScope : resume.get("all")==="1",
-    (usePageScope?route.params:resume).get("manual")==="1").filter(e=>reviewStatus(e)==="pending").length : 0;
   const crumbs = [
     { label: "研究项目", to: "home", style: "crumb-root", title: "返回研究项目首页" },
     { label: project, to: hasSession ? "home?view=sessions" : "home?new=project",
@@ -188,7 +185,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <NavGroup key={group.id} group={group} current={current}>
               {group.items.map((item) => {
                 const active = current === item.path;
-                const pending = item.path==="review" ? pendingCount : 0;
                 const needsSession = outside && !["home","models","settings"].includes(item.path);
                 return (
                   <button
@@ -196,16 +192,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                     type="button"
                     className={`nav-item${active ? " is-active" : ""}`}
                     aria-current={active ? "page" : undefined}
-                    aria-label={pending ? item.label+"，"+pending+" 条草稿" : item.label}
+                    aria-label={item.label}
                     disabled={needsSession}
                     title={needsSession ? "先从当前项目打开学生会话" : item.label}
-                    onClick={() => navigate(item.path==="runs" && state?.duration && !state.demo ?
-                      (state.files.some(f=>f.kind==="video" && f.state==="ready") ? analysisPath(state,"runs") : "clips?analysis=1") :
-                      (item.path==="review" || item.path==="export") && state?.id && !state.demo ? analysisPath(state,item.path) : item.path)}
+                    onClick={() => navigate(item.path==="export" && state?.id && !state.demo ? analysisPath(state,"export") : item.path)}
                   >
                     <span className="nav-icon">{item.icon}</span>
-                    <span className="nav-label">{item.label}</span>
-                    {pending ? <span className="nav-total" title="工作台范围内草稿">{pending}</span> : null}
+                    <span className="nav-label">{item.path==="prepare"?<><span className="trial-long">交互</span>单元划分</>:item.label}</span>
                   </button>
                 );
               })}

@@ -21,7 +21,7 @@ from backend.errors import ApiError
 from backend.storage.repository import book_items, manual_materials, public_book, require_available_book, session_context, template_info, check_latest
 
 MAX_UPLOAD = 3 * 1024 * 1024 * 1024
-ALLOWED = {"mp4": "video", "wav": "audio", "m4a": "audio", "srt": "subtitle", "txt": "chat", "csv": "chat"}
+ALLOWED = {"mp4": "video", "wav": "audio", "m4a": "audio", "srt": "subtitle", "txt": "chat", "md": "chat", "csv": "chat"}
 PREVIEWS: dict[str, dict[str, Any]] = {}
 PREVIEW_LOCK = threading.Lock()
 
@@ -29,6 +29,16 @@ PREVIEW_LOCK = threading.Lock()
 def parse_text(text, ext):
     if ext == "srt":
         return engine.parse_srt_text(text)
+    if ext == "md":
+        from backend.services.interaction_units import parse_records, clock_reference
+        if not re.search(r"^## [👤🤖]", text, re.M):
+            raise ApiError(422, "请选择 WorkBuddy 单会话 Markdown", "INVALID_CHAT")
+        records = parse_records(text, 0)
+        anchor, _ = clock_reference(records, 0)
+        # Preserve the original clock. Its position in the video is decided at preview.
+        return [dict(actor=r["actor"], text=r["text"], workbuddy=dict(
+            anchor_clock=anchor, **{k:r[k] for k in ("clock","original_ms","order","reversed","uncertain") if k in r}))
+            for r in records]
     if ext != "csv":
         return engine.parse_chat_txt(text)
     reader = csv.DictReader(io.StringIO(text))
@@ -55,7 +65,7 @@ def safe_name(name: str, allowed: set[str] | None = None) -> tuple[str, str]:
     if not base or base in (".", "..") or len(base) > 180:
         raise ApiError(422, "文件名无效或过长", "INVALID_FILENAME", "name")
     if ext not in (allowed or set(ALLOWED)):
-        raise ApiError(422, "文件格式不支持，请选择 MP4、WAV、M4A、SRT 或 TXT", "INVALID_MEDIA_TYPE", "name")
+        raise ApiError(422, "文件格式不支持，请选择 MP4、WAV、M4A、SRT、MD、TXT 或 CSV", "INVALID_MEDIA_TYPE", "name")
     return base, ext
 
 
@@ -341,14 +351,27 @@ def align_media(session_id: str, media_id: str, reviewer_id: str, body: dict[str
         raise ApiError(422, "请提供两对校时点及确认理由", "ALIGNMENT_REQUIRED")
     with transaction() as conn:
         ctx = session_context(conn, session_id, reviewer_id)
+        scope = f"reviewer:{reviewer_id}:PATCH:/api/v1/sessions/{session_id}/media/{media_id}/alignment"
+        if request_id:
+            replay = replay_request(conn, request_id, scope, body)
+            if replay is not None:
+                return replay
         media = require_one(conn, "SELECT * FROM media WHERE session_id=? AND media_id=? AND state!='archived'", (session_id, media_id), "材料不存在")
+        video = one(conn, "SELECT media_id,duration_ms FROM media WHERE session_id=? AND kind='video' AND state='ready'", (session_id,))
+        if not video or media["kind"] != "audio" or media["state"] == "missing":
+            raise ApiError(422, "请先关联本次录制的录屏与独立录音", "INVALID_ALIGNMENT")
+        if abs(offset) > max(video["duration_ms"] or 0, media["duration_ms"] or 0):
+            raise ApiError(422, "偏移超出材料范围", "INVALID_ALIGNMENT")
         differences = []
-        for pair in anchors:
-            if not isinstance(pair, dict) or not isinstance(pair.get("video_ms"), int) or not isinstance(pair.get("audio_ms"), int):
+        for index, pair in enumerate(anchors):
+            if not isinstance(pair, dict) or any(type(pair.get(k)) is not int for k in ("video_ms","audio_ms")):
                 raise ApiError(422, "校时点必须包含整数 video_ms 与 audio_ms", "INVALID_ALIGNMENT")
+            if any(not length or not 0 <= pair[k] <= length
+                   for k,length in (("audio_ms",media["duration_ms"]), ("video_ms",video["duration_ms"]))):
+                raise ApiError(422, "校时点超出材料范围", "INVALID_ALIGNMENT")
+            if index and any(pair[k] <= anchors[index-1][k] for k in ("video_ms","audio_ms")):
+                raise ApiError(422, "录屏与录音中的校时点都须按时间递增", "INVALID_ALIGNMENT")
             differences.append(pair["video_ms"] - pair["audio_ms"])
-        if media["kind"] != "audio" or len({p["audio_ms"] for p in anchors}) < 2:
-            raise ApiError(422, "请选择独立录音和两个不同的校时点", "INVALID_ALIGNMENT")
         unaligned = max(differences) - min(differences) > 500 or any(abs(d-offset)>500 for d in differences)
         state = "unaligned" if unaligned else "ready"
         conn.execute("UPDATE media SET offset_ms=?,state=? WHERE session_id=? AND media_id=?", (offset, state, session_id, media_id))
@@ -356,11 +379,10 @@ def align_media(session_id: str, media_id: str, reviewer_id: str, body: dict[str
         result = {"media_id": media_id, "offset_ms": offset, "state": state, "affected_evidence": affected,
                   "message": "校时差超过 500 毫秒，已标记未对齐，禁止自动合并" if unaligned else "校时完成"}
         if request_id:
-            scope = f"reviewer:{reviewer_id}:PATCH:/api/v1/sessions/{session_id}/media/{media_id}/alignment"
-            if not replay_request(conn, request_id, scope, body):
-                remember_request(conn, request_id, scope, body, result)
-                audit(conn, request_id, "media.aligned", media_id, project_id=ctx["project_id"],
-                      session_id=session_id, reviewer_id=reviewer_id, delta={"offset_ms": offset, "state": state, "reason": reason})
+            remember_request(conn, request_id, scope, body, result)
+            audit(conn, request_id, "media.aligned", media_id, project_id=ctx["project_id"],
+                  session_id=session_id, reviewer_id=reviewer_id, delta={"offset_ms": offset, "state": state,
+                  "reason": reason, "video_id": video["media_id"], "anchors": anchors})
         return result
 
 
@@ -484,6 +506,8 @@ def _insert_media_rows(conn, session_id: str, media_id: str, kind: str, safe: st
         anchor = {"operation": bool(item.get("operation")), "line": added + 1, "char_start": 0, "char_end": len(str(item.get("text") or ""))}
         if kind == "chat":
             anchor["message_id"] = added + 1
+            if "workbuddy" in item:
+                anchor["workbuddy"] = item["workbuddy"]
         conn.execute("""INSERT INTO evidence(session_id,evidence_id,media_id,run_id,source_type,source_ref,source_key,actor,
             start_ms,end_ms,ordinal,raw_text,anchor_json,created_at) VALUES(?,?,?,NULL,?,?,?,?,?,?,?,?,?,?)""",
             (session_id, evidence_id, media_id, source_type, safe, source_key, item.get("actor") or "unknown",

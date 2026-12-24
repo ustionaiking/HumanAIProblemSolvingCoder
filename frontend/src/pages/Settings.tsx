@@ -209,8 +209,8 @@ export function SettingsPage() {
                 onChange={() => update({ media_save_mode: "reference" })}
               />
               <span className="settings-radio-main">
-                <span className="settings-radio-title">引用原文件</span>
-                <span className="settings-radio-desc">保留原位置，节省空间。移动后需在研究材料页重新关联。</span>
+                <span className="settings-radio-title">使用原文件</span>
+                <span className="settings-radio-desc">不复制文件。移动或改名后，请在研究材料页重新选择原文件。</span>
               </span>
             </label>
             <label className={`settings-radio${settings.media_save_mode === "copy" ? " is-checked" : ""}`}>
@@ -222,7 +222,7 @@ export function SettingsPage() {
               />
               <span className="settings-radio-main">
                 <span className="settings-radio-title">复制到项目</span>
-                <span className="settings-radio-desc">复制一份进本机数据目录，占额外空间；原片不受影响。</span>
+                <span className="settings-radio-desc">在本机另存一份，占用额外空间。</span>
               </span>
             </label>
           </div>
@@ -290,8 +290,8 @@ export function SettingsPage() {
             <h2 className="card-title">备份设置</h2>
             <div className="settings-rows">
               <div className="settings-row">
-                <span className="settings-key">引用模式</span>
-                <span className="settings-val">{state?.files.some((f) => f.external) ? "当前会话存在外部引用材料" : "当前会话材料均在项目内"}</span>
+                <span className="settings-key">原文件位置</span>
+                <span className="settings-val">{state?.files.some((f) => f.external) ? "部分文件保留在原位置" : "当前会话材料均在项目内"}</span>
               </div>
               <div className="settings-row">
                 <span className="settings-key">备份附带媒体</span>
@@ -306,7 +306,7 @@ export function SettingsPage() {
                   <span className="switch-knob" />
                 </button>
                 <span className="settings-hint">
-                  外部引用的原文件不随备份保存。
+                  保留在原位置的文件不会备份。
                 </span>
               </div>
             </div>
@@ -338,7 +338,7 @@ export function SettingsPage() {
             <p>重新导出使用副本中的数据。原定稿请从另存位置取回。</p>
             <p>{restore.missing_exports.join("、")}</p>
           </details>}
-          <p>{restore.include_media?"含项目内媒体副本，引用文件仍需原位置。":"仅恢复数据库，不含原片。"}</p>
+          <p>{restore.include_media?"含项目内媒体副本，其他文件仍需保留在原位置。":"仅恢复数据库，不含原片。"}</p>
           <div className="x-options"><button className="btn btn-primary" disabled={backing} onClick={()=>recover()}>确认恢复到副本</button>
           <button className="btn" disabled={backing} onClick={()=>setRestore(null)}>取消</button></div></>}
       </section>}

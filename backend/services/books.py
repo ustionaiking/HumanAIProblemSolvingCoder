@@ -19,10 +19,14 @@ FIELD_NAMES = {
 }
 
 
-def read_book(data,name, mapping=None, info=None):
-    if len(data)>4*1024**2: raise ValueError('编码表不能超过 4 MB')
+def read_table(data,name, *, strict_csv=False):
+    if len(data)>4*1024**2: raise ValueError('文件不能超过 4 MB')
     if name.lower().endswith('.csv'):
-        rows=list(csv.reader(io.StringIO(data.decode('utf-8-sig'))))
+        rows=[]
+        for row in csv.reader(io.StringIO(data.decode('utf-8-sig')),strict=strict_csv):
+            if len(rows)>=2001 or len(row)>100:
+                raise ValueError("请将首张表限制在 2000 行、100 列以内")
+            rows.append(row)
     elif name.lower().endswith('.xlsx'):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -42,6 +46,11 @@ def read_book(data,name, mapping=None, info=None):
         except Exception:raise ValueError('请检查首张工作表，移除公式并限制在 2000 行、100 列内')
     else:raise ValueError('请选择 CSV 或 XLSX 格式编码表')
     if not rows:raise ValueError('缺少表头')
+    return rows
+
+
+def read_book(data,name, mapping=None, info=None):
+    rows=read_table(data,name)
     fields=[str(c or '').strip().lower() for c in rows[0]]
     if len(set(k for k in fields if k))!=sum(bool(k) for k in fields):raise ValueError('表头存在重复列')
     if not fields or len(fields)>100 or len(rows)>2001:

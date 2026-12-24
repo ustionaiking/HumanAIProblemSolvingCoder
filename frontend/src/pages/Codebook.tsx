@@ -6,7 +6,6 @@ import type { AppState, CodeItem } from "../types";
 import {
   downloadBlob,
   extOf,
-  fmtBytes,
   type CsvBookPreview,
 } from "../utils";
 import { BatchAction, Modal, DeleteButton, RemoveTrigger } from "../components/Modal";
@@ -532,7 +531,7 @@ function ImportBookModal({ state, trial, onClose }: { state: AppState; trial: bo
                 <IconUpload size={16} />
                 选择 CSV / XLSX 文件
               </button>
-              <span className="import-file-name">{file ? `${file.name} · ${fmtBytes(file.size)}` : "尚未选择文件"}</span>
+              <span className="import-file-name">{file ? file.name : "尚未选择文件"}</span>
               <input
                 ref={inputRef}
                 type="file"

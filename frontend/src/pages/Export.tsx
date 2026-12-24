@@ -318,7 +318,7 @@ export function ExportPage() {
             <label className="field"><span className="field-label">记录状态</span><Choice className="input" disabled={downloading} value={status} onChange={nextValue=> { setStatus(nextValue as typeof status); clearTranscript(); }}><option value="all">已校对、待校对、存疑</option><option value="corrected">仅已校对</option></Choice></label>
         </div>
           <div className="export-settings-bar">
-            <label className="transcript-export-check"><input type="checkbox" disabled={downloading} checked={includeUntimed} onChange={(e) => { setIncludeUntimed(e.target.checked); clearTranscript(); }} />附表导出未定位消息</label>
+            <label className="transcript-export-check"><input type="checkbox" disabled={downloading} checked={includeUntimed} onChange={(e) => { setIncludeUntimed(e.target.checked); clearTranscript(); }} />附表导出未标注时间的消息</label>
             <button type="button" className="btn btn-primary" disabled={loading || busy || !state.id} onClick={() => void loadPreview()}><IconRefresh size={15} />{loading ? "正在生成预览…" : snapshot ? "重新预览" : "生成预览"}</button>
           </div>
       </section>}
@@ -327,7 +327,7 @@ export function ExportPage() {
         <section className="card export-preview">
           <div className="export-preview-head">
             <div><h2 className="card-title">会话记录预览</h2><p className="muted-note">修改记录后，请重新预览。</p></div>
-            {snapshot ? <span className="badge badge-blue">主表 {snapshot.rows} 行 · 未定位 {snapshot.untimed_rows} 行</span> : null}
+            {snapshot ? <span className="badge badge-blue">主表 {snapshot.rows} 行 · 未标注时间 {snapshot.untimed_rows} 行</span> : null}
           </div>
           <div className="table-wrap">
             <table className="table export-table">
@@ -339,7 +339,7 @@ export function ExportPage() {
               </tbody>
             </table>
           </div>
-          {snapshot && snapshot.untimed_rows > 0 ? <div className="transcript-untimed-preview"><strong>未定位文字（附表）</strong>{snapshot.untimed_preview.map((row) => <div key={row.evidence_id} className="transcript-untimed-line"><span>{row.actor} · {row.source}</span><span>{row.corrected_text || row.raw_text}</span></div>)}</div> : null}
+          {snapshot && snapshot.untimed_rows > 0 ? <div className="transcript-untimed-preview"><strong>未标注时间的文字（附表）</strong>{snapshot.untimed_preview.map((row) => <div key={row.evidence_id} className="transcript-untimed-line"><span>{row.actor} · {row.source}</span><span>{row.corrected_text || row.raw_text}</span></div>)}</div> : null}
           <div className="export-foot">
             <p className="export-foot-note">导出不含原始视频和本机路径。</p>
             <button type="button" className="btn btn-primary btn-lg" disabled={!snapshot || loading || busy} onClick={() => void downloadTranscript()}><IconDownload size={16} />下载会话记录</button>

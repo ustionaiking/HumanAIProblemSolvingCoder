@@ -226,6 +226,14 @@ def init_db() -> None:
             FOREIGN KEY(session_id,event_id,reviewer_id,revision)
                 REFERENCES reviews(session_id,event_id,reviewer_id,revision))""")
         conn.execute("INSERT OR IGNORE INTO schema_migrations VALUES('a10-review-details',?)",(now(),))
+        conn.execute("""CREATE TABLE IF NOT EXISTS interaction_sets(
+            set_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, reviewer_id TEXT NOT NULL,
+            created_at TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+            snapshot TEXT NOT NULL, FOREIGN KEY(session_id,reviewer_id) REFERENCES session_reviewers)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS unit_owner ON interaction_sets(session_id,reviewer_id,created_at)")
+        conn.execute("INSERT OR IGNORE INTO schema_migrations VALUES('w37-interaction-sets',?)",(now(),))
+        from backend.storage.unit_history import migrate
+        migrate(conn)
         result = conn.execute("PRAGMA foreign_key_check").fetchall()
         if result:
             raise ApiError(503, "数据库外键检查失败，已停止写入", "DB_INTEGRITY")

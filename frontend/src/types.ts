@@ -14,6 +14,7 @@ export interface FileItem {
   state?: string;
   duration_ms?:number;
   offset_ms?: number;
+  aligned?: boolean;
   storage_mode?: string;
   external?: boolean;
 }
@@ -180,7 +181,7 @@ export function normalizeState(raw: unknown): AppState {
           delete_reason: str(x.delete_reason),
           manual_start_ms: typeof x.manual_start_ms==="number" ? x.manual_start_ms : undefined,
           state: str(x.state) || undefined,
-          duration_ms:num(x.duration_ms),offset_ms: num(x.offset_ms),
+          duration_ms:num(x.duration_ms),offset_ms: num(x.offset_ms),aligned:x.aligned===true,
           storage_mode: str(x.storage_mode) || "project",
           external: x.external === true,
         };

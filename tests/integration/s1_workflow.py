@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from openpyxl import Workbook, load_workbook
 
 
-async def request(app, method, url, body=None, request_id=None):
+async def request(app, method, url, body=None, request_id=None, *, byte_range=None):
     raw = isinstance(body, bytes)
     data = body if raw else json.dumps(body or {}).encode()
     parts = urlsplit(url)
@@ -29,11 +29,16 @@ async def request(app, method, url, body=None, request_id=None):
         return {"type": "http.request", "body": value, "more_body": False}
 
     async def send(message):
+        if byte_range is not None and message["type"] == "http.response.start":
+            assert message["status"] == 206
+            assert int(dict(message["headers"])[b"content-length"]) == byte_range[1]-byte_range[0]+1
         messages.append(message)
 
     headers = [(b"x-xingji", b"1"), (b"x-request-id", (request_id or uuid.uuid4().hex).encode()),
                (b"content-type", b"application/octet-stream" if raw else b"application/json"),
                (b"content-length", str(len(data)).encode()), (b"host", b"localhost")]
+    if byte_range is not None:
+        headers.append((b"range", b"bytes=%d-%d" % byte_range))
     await app({"type":"http", "asgi":{"version":"3.0"}, "method":method, "scheme":"http",
                "path":parts.path, "query_string":parts.query.encode(), "headers":headers,
                "client":("127.0.0.1",1), "server":("localhost",80), "http_version":"1.1"}, receive, send)
@@ -1005,6 +1010,19 @@ def check_continuation(call, root):
         print("W23: resume, review, delete/restore, protection, pending and five sheets OK",flush=True)
 
 
+def experiment_source(root):
+    folder = root / "测试材料"
+    if not folder.exists() and not folder.is_symlink():
+        folder = root / "实验视频"
+    if not folder.is_dir() or folder.is_symlink():
+        raise RuntimeError("请核对现场测试材料目录")
+    sources = [file for file in folder.iterdir() if file.suffix.lower() == ".mp4"
+               and not file.is_symlink() and file.is_file() and not file.name.startswith(".")]
+    if len(sources) != 1:
+        raise RuntimeError("请核对测试材料目录，需唯一指定原片")
+    return sources[0]
+
+
 def check_experiment(call, source, continuation=False):
     """Read the designated recording locally. Never send a preview or log its contents."""
     from backend.integrations import providers
@@ -1023,6 +1041,21 @@ def check_experiment(call, source, continuation=False):
     if continuation:
         return check_continuation(call, root)
     assert state["duration_ms"] >= 1800000
+    # Manual test boundaries only. Do not infer conversation alignment from the source.
+    from backend.app import app
+    cuts = [1250, 18250, 572375]
+    preview = call("POST", root+"/units", dict(action="preview", cuts=cuts, end=600000))["preview"]
+    assert [(u["start"], u["end"]) for u in preview["units"]] == list(zip(cuts, cuts[1:]+[600000]))
+    assert all(not u["records"] for u in preview["units"])
+    media_id = preview["video"]["media_id"]
+    assert media_id == state["files"][0]["media_id"]
+    with source.open("rb") as stream:
+        for begin in (0, 262144):
+            code, payload = asyncio.run(request(app, "GET", root+"/media/"+media_id,
+                                                byte_range=(begin, begin+4095)))
+            stream.seek(begin)
+            assert code == 206 and len(payload) == 4096 and payload == stream.read(4096)
+    print("W52: original media reference, three manual intervals and two byte ranges OK")
 
     def mark(a, b, phase="task"):
         return call("POST", "/api/clip", {"start":a, "end":b, "phase":phase})
@@ -1234,11 +1267,9 @@ def main(tmp):
         return value
 
     if experiment:
-        sources = list((Path(__file__).resolve().parents[2]/"实验视频").glob("*.mp4"))
-        if len(sources) != 1:
-            raise RuntimeError("请核对实验视频目录，需唯一指定原片")
+        source = experiment_source(Path(__file__).resolve().parents[2])
         with patch("urllib.request.OpenerDirector.open",side_effect=AssertionError("network disabled")):
-            check_experiment(call, sources[0], continuation)
+            check_experiment(call, source, continuation)
         return
     check_running_service(app, call("GET", "/api/health"))
     empty = call("GET", "/api/state", expected=200)

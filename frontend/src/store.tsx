@@ -20,11 +20,15 @@ export type RoutePath =
   | "codebook"
   | "models"
   | "settings"
+  | "student"
   | "runs"
+  | "prepare"
+  | "units"
+  | "agreement"
   | "review"
   | "export";
 
-const ROUTES: RoutePath[] = ["home", "sources", "transcript", "clips", "codebook", "models", "settings", "runs", "review", "export"];
+const ROUTES: RoutePath[] = ["home", "sources", "transcript", "clips", "codebook", "models", "settings", "student", "runs", "prepare", "units", "agreement", "review", "export"];
 
 export interface RouteInfo {
   path: RoutePath;
@@ -302,7 +306,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               </button>
               <div className="modal-actions-right">
                 <button type="button" className="btn btn-danger-ghost" disabled={leaveSaving} onClick={handleLeaveDiscard}>
-                  放弃离开
+                  放弃修改并离开
                 </button>
                 {guardRef.current?.onSave ? (
                   <button type="button" className="btn btn-primary" disabled={leaveSaving} onClick={() => void handleLeaveSave()}>

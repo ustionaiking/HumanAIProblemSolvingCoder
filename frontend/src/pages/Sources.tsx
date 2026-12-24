@@ -2,7 +2,7 @@ import { analysisPath } from "../utils";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { getJson, mediaUrl, postJsonRaw, postRaw } from "../api/client";
 import { useApp } from "../store";
-import type { AppState, FileItem, WorkspaceSettings } from "../types";
+import type { AppState, EvidenceItem, FileItem, WorkspaceSettings } from "../types";
 import {
   ALLOWED_UPLOAD_EXT,
   evidenceActorLabel,
@@ -10,7 +10,8 @@ import {
   fileType,
   fileTypeLabel,
   evidenceHasTime,
-  fmtBytes,
+  audioStartLabel,
+  parseClockMs,
   fmtTime,
   hasAudioFile,
   hasVideoFile,
@@ -27,15 +28,33 @@ interface UploadStatus {
   error?: string;
 }
 
-function materialLabel(file: FileItem) {
+function materialLabel(file: FileItem, state: AppState) {
   if (file.kind !== "manual") return file.name;
-  const time = file.manual_start_ms == null ? "未定位" : fmtTime(file.manual_start_ms,true);
-  return file.name+" · "+time+" · "+file.media_id?.slice(-6);
+  const records = [...state.files, ...state.deleted_files].filter(f => f.kind === "manual")
+    .sort((a,b) => (a.media_id || "").localeCompare(b.media_id || ""));
+  return "手动记录 " + (records.findIndex(f=>f.media_id===file.media_id) + 1);
+}
+
+function materialStatus(file: FileItem, entries: EvidenceItem[], hasVideo: boolean, hasAudio: boolean,
+  videoBlocked: boolean): [string, "red" | "amber" | "green" | "gray"] {
+  if (file.state === "missing") return [file.external ? "找不到原文件" : "找不到文件", "red"];
+  if (file.kind === "manual") return ["已保存", "green"];
+  const type = fileType(file.name);
+  if (type === "video") return videoBlocked ? ["无法播放", "red"] : ["可播放", "green"];
+  if (type === "audio") {
+    if (!hasVideo) return ["可试听", "green"];
+    return file.aligned ? [audioStartLabel(file.offset_ms), "green"] : ["请确认录音时间", "amber"];
+  }
+  if (type !== "text" || extOf(file.name)==="csv" || !entries.length) return ["已导入", "green"];
+  if (entries.some(e=>e.actor!=="student" && e.actor!=="ai")) return ["请确认发言人", "amber"];
+  if (extOf(file.name)==="md" && (hasVideo || hasAudio)) return ["划分时确认首次发送时间", "gray"];
+  if (entries.every(e=>evidenceHasTime(e))) return ["已记录发送时间", "green"];
+  return entries.some(e=>evidenceHasTime(e)) ? ["部分未标注时间", "amber"] : ["未标注时间", "gray"];
 }
 
 function removalBlock(file: FileItem) {
   if (file.kind==="manual") return file.delete_reason || "";
-  return file.linked_to_event ? "已关联行为" : "";
+  return file.linked_to_event ? "已用于行为编码" : "";
 }
 
 export function SourcesPage() {
@@ -55,16 +74,26 @@ function SourcesInner({ state }: { state: AppState }) {
   const videoBlocked=videoFile && (videoFile.state!=="ready" || state.duration<=0);
   const audioFile=state.files.find(f=>f.kind==="audio");
   const [points,setPoints]=useState(["","","",""]);
+  const [aligning,setAligning]=useState(false);
+  const [a,b,c,d]=points.map(p=>parseClockMs(p.replaceAll("：",":")));
+  const complete=points.every(p=>p.trim());
+  const error=!complete?"":[a,b,c,d].some(t=>!Number.isFinite(t))?"请按时:分:秒填写，如 00:01:20，也可直接填秒数":
+    c<=a||d<=b?"录屏与录音中的第二个时间都须晚于第一个":
+    c>(videoFile?.duration_ms??Infinity)||d>(audioFile?.duration_ms??Infinity)?"填写的时间超过了文件时长":"";
+  const offset=Math.round((a-b+c-d)/2);
+  const drift=complete&&!error&&Math.abs((a-b)-(c-d))>500;
   const alignAudio=async()=>{
-    if(!audioFile?.media_id||points.some(p=>!p.trim()||!Number.isFinite(Number(p))||Number(p)<0))return;
-    const [a,b,c,d]=points.map(p=>Math.round(+p*1000));
-    if(c<=a||d<=b){toast("第二个校时点须晚于第一个","err");return}
-    const res=await fetch("/api/v1/sessions/"+state.id+"/media/"+audioFile.media_id+"/alignment",{
-      method:"PATCH", headers:{"X-Xingji":"1","X-Request-Id":crypto.randomUUID(),"Content-Type":"application/json"},
-      body:JSON.stringify({anchors:[{video_ms:a,audio_ms:b},{video_ms:c,audio_ms:d}],offset_ms:Math.round((a-b+c-d)/2),reason:"研究者核对两个时间点"})});
-    const result=await res.json();
-    if(!res.ok){toast(result.error,"err");return}
-    await refresh();setCalibrate(false);toast(result.message);
+    if(!audioFile?.media_id||!complete||error||aligning)return;
+    setAligning(true);
+    try{
+      const res=await fetch("/api/v1/sessions/"+state.id+"/media/"+audioFile.media_id+"/alignment",{
+        method:"PATCH", headers:{"X-Xingji":"1","X-Request-Id":crypto.randomUUID(),"Content-Type":"application/json"},
+        body:JSON.stringify({anchors:[{video_ms:a,audio_ms:b},{video_ms:c,audio_ms:d}],offset_ms:offset,reason:"研究者核对两个时间点"})});
+      const result=await res.json();
+      if(!res.ok){toast(result.error||"录音时间未保存","err");return}
+      await refresh();setCalibrate(false);toast(result.state==="ready"?"已保存录音时间":"已暂停合用录音",result.state==="ready"?"info":"err");
+    }catch{toast("请刷新查看录音时间是否已保存。","err")}
+    finally{setAligning(false)}
   };
   const [preview, setPreview] = useState<FileItem | null>(null);
   const busyRef = useRef(false);
@@ -89,8 +118,9 @@ function SourcesInner({ state }: { state: AppState }) {
   const showRemove = (f:FileItem) => !state.demo && !!f.media_id && ["text","subtitle","video","audio","manual"].includes(f.kind);
   const canRemove = (f:FileItem) => showRemove(f) && !removalBlock(f);
   const fileItems = (files: FileItem[]) => files.map(file=>({
-    id:file.media_id!, label:materialLabel(file), file,
-    detail:file.kind==="manual"?"手工记录 · 包含对应的行为草稿":fileTypeLabel(file.name)+" · "+(file.external?"本地引用":"项目副本")+" · "+file.media_id?.slice(-6)
+    id:file.media_id!, label:materialLabel(file,state), file,
+    detail:file.kind==="manual" ? (file.manual_start_ms == null ? "未标注时间" : fmtTime(file.manual_start_ms,true))+" · 含行为草稿"
+      : fileTypeLabel(file.name)+" · "+(file.external?"原文件":"项目副本")
   }));
   const changeFile = (file:FileItem, action:"delete"|"restore") =>
     postJsonRaw("/api/v1/sessions/"+state.id+"/media/"+file.media_id+"/"+action,
@@ -106,7 +136,7 @@ function SourcesInner({ state }: { state: AppState }) {
     try {
       await changeFile(file, action);
       setRemoving(null);
-      toast(action==="delete"?"已移入已删除材料，可随时恢复":"材料已恢复");
+      toast(action==="delete"?"已移入回收站，可随时恢复":"材料已恢复");
       await refresh();
     } catch (err) {
       const message=err instanceof Error ? err.message : "操作失败";
@@ -114,7 +144,7 @@ function SourcesInner({ state }: { state: AppState }) {
       else toast(message,"err");
     } finally {setMaterialBusy(false)}
   }
-  const deleteHint = "移入本次录制的“已删除材料”，可恢复。手工补录与对应的行为草稿一起移除。原文件、项目副本和校订保留。";
+  const deleteHint = "移入本次录制的“回收站”，可恢复。手动补录与对应的行为草稿一起移除。原文件、项目副本和校订保留。";
 
   const uploadFiles = async (fileList: File[]) => {
     if (busyRef.current) return;
@@ -133,7 +163,7 @@ function SourcesInner({ state }: { state: AppState }) {
       };
       const ext = extOf(file.name);
       if (!ALLOWED_UPLOAD_EXT.includes(ext)) {
-        fail(`不支持的文件类型 .${ext || "?"}，仅支持 MP4 / M4A / WAV / TXT / SRT / CSV。`);
+        fail(`不支持的文件类型 .${ext || "?"}，仅支持 MP4 / M4A / WAV / MD / TXT / SRT / CSV。`);
         continue;
       }
       if (file.size === 0) {
@@ -146,11 +176,11 @@ function SourcesInner({ state }: { state: AppState }) {
       }
       const ft = fileType(file.name);
       if (ft === "video" && hasVideoFile(cur.files)) {
-        fail("已有录屏。请先移除可删除的录屏，或添加另一次录制。");
+        fail("已有录屏。请先移除原录屏，或添加另一次录制。");
         continue;
       }
       if (ft === "audio" && hasAudioFile(cur.files)) {
-        fail("已有独立录音。请先移除可删除的录音，或添加另一次录制。");
+        fail("已有录音。请先移除原录音，或添加另一次录制。");
         continue;
       }
       setUploads((prev) => [...prev, { key, name: file.name, status: "uploading" }]);
@@ -165,7 +195,7 @@ function SourcesInner({ state }: { state: AppState }) {
       }
     }
     busyRef.current = false;
-    toast("材料导入处理完成，请核对下方材料配对表", "info");
+    toast("已完成导入检查", "info");
   };
 
   const onPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -210,12 +240,12 @@ function SourcesInner({ state }: { state: AppState }) {
             const result=await postJsonRaw<{duplicate:boolean}>("/api/v1/sessions/"+state.id+"/media/reference", {path});
             if(result.duplicate) skipped++; else added++;
           } catch (err) {
-            const error=err instanceof Error ? err.message : "引用失败";
+            const error=err instanceof Error ? err.message : "添加失败";
             setUploads(prev=>[...prev,{key:crypto.randomUUID(),name:path.split("/").pop()||"材料",status:"error",error}]);
           }
         }
         await refresh();
-        toast("已引用 "+added+" 份，重复 "+skipped+" 份，失败 "+(paths.length-added-skipped)+" 份","info");
+        toast("已添加 "+added+" 份，重复 "+skipped+" 份，失败 "+(paths.length-added-skipped)+" 份","info");
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : "选择文件失败", "err");
@@ -232,28 +262,37 @@ function SourcesInner({ state }: { state: AppState }) {
       duration_ms?: number | null;
     }>(`/api/v1/sessions/${state.id}/media/reference`, { path });
     if (result.duplicate) {
-      toast("该文件已在当前会话中注册（摘要一致），未重复导入", "info");
+      toast("这份材料已导入", "info");
     } else {
-      toast("已引用本地文件（保留原位置，未复制）");
+      toast("已添加原文件");
     }
     await refresh();
   };
 
   const relinkFile = async (file: FileItem, path: string) => {
     await postJsonRaw(`/api/v1/sessions/${state.id}/media/${file.media_id}/relink`, { path });
-    toast(`已重新关联 ${file.name}；证据与编码保持不变`);
+    toast(`已找到 ${file.name}，原有编码已保留`);
     await refresh();
   };
 
   const pendingUploads = uploads.filter((u) => u.status !== "done");
   const errorCount = uploads.filter((u) => u.status === "error").length;
 
+  const importHelp = <details className="source-help"><summary>导入说明</summary>
+    <p>支持 MP4、M4A、WAV、MD、TXT、SRT 和 CSV。拖入文件会复制到项目。</p>
+    <p>操作记录 CSV 需包含 start_ms 和 action，可选 end_ms 和 actor。时间从录屏开始算起，单位为毫秒。</p>
+  </details>;
+
   return (
-    <div className="page sources-page">
+    <div className="page sources-page" onKeyDown={event=>{
+      if (event.key!=="Escape") return;
+      const menu = (event.target as HTMLElement).closest<HTMLDetailsElement>(".source-options[open]");
+      if (menu) { menu.open=false; menu.querySelector("summary")?.focus(); }
+    }}>
       <div className="page-head home-head">
         <div>
           <h1 className="page-title">研究材料 · {studentLabel}</h1>
-          {videoBlocked && <p className="page-desc">录屏无法读取，请重新关联文件。</p>}
+          {videoBlocked && <p className="page-desc">无法播放录屏，请检查文件位置。</p>}
         </div>
         <div className="head-actions">
           <button type="button" className="btn" onClick={() => state.demo || !state.project_id ? navigate("home") : setNewOpen(true)}>
@@ -275,27 +314,23 @@ function SourcesInner({ state }: { state: AppState }) {
             <IconFolder size={24} />
           </div>
           <div className="drop-text">
-            <h2 className="drop-title">{videoFile?"添加录音或文字（可选）":"拖入录屏（MP4）"}</h2>
-            {state.demo ? <p className="drop-desc">演示会话不能导入文件，请先新建会话。</p> :
-              <details className="drop-desc">
-                <summary>操作日志 CSV 格式</summary>
-                必填 start_ms、action，可选 end_ms、actor。时间按原片毫秒填写。
-              </details>}
+            <h2 className="drop-title">{dragging ? "松开后复制到项目" : videoFile ? "添加其他材料" : "添加研究材料"}</h2>
+            {state.demo && <p className="drop-desc">演示期间无法添加文件</p>}
           </div>
           {state.demo ? (
             <button type="button" className="btn btn-primary" onClick={() => state.demo || !state.project_id ? navigate("home") : setNewOpen(true)}>
-              新建真实会话
+              添加录制
             </button>
           ) : saveMode === "reference" ? (
             <>
               <button type="button" className={videoFile?"btn":"btn btn-primary"} disabled={refBusy} onClick={() => void referencePick()}>
-                {refBusy ? "正在选择…" : "选择本地文件（引用）"}
+                {refBusy ? "正在选择…" : "选择文件"}
               </button>
               <input
                 ref={inputRef}
                 type="file"
                 multiple
-                accept=".mp4,.m4a,.wav,.txt,.srt,.csv"
+                accept=".mp4,.m4a,.wav,.md,.txt,.srt,.csv"
                 className="visually-hidden"
                 onChange={onPick}
                 aria-label="选择本地材料文件（复制模式）"
@@ -304,13 +339,13 @@ function SourcesInner({ state }: { state: AppState }) {
           ) : (
             <>
               <button type="button" className={videoFile?"btn":"btn btn-primary"} onClick={() => inputRef.current?.click()}>
-                选择本地文件
+                选择文件
               </button>
               <input
                 ref={inputRef}
                 type="file"
                 multiple
-                accept=".mp4,.m4a,.wav,.txt,.srt,.csv"
+                accept=".mp4,.m4a,.wav,.md,.txt,.srt,.csv"
                 className="visually-hidden"
                 onChange={onPick}
                 aria-label="选择本地材料文件"
@@ -318,15 +353,7 @@ function SourcesInner({ state }: { state: AppState }) {
             </>
           )}
         </div>
-        <div className="drop-formats">MP4 / M4A / WAV / TXT / SRT / CSV</div>
-        {!state.demo ? (
-          <div className="drop-hint">
-            {saveMode === "reference"
-              ? "可多选文件，引用保留原路径，拖入会复制。"
-              : "可多选文件，复制到本地项目。"}
-          </div>
-        ) : null}
-
+        {!state.demo && !state.files.length && !state.evidence.length && importHelp}
         {pendingUploads.length > 0 ? (
           <div className="upload-list" aria-live="polite">
             {errorCount > 1 && <button type="button" className="link-btn"
@@ -356,22 +383,22 @@ function SourcesInner({ state }: { state: AppState }) {
 
       {(state.files.length>0 || state.evidence.length>0) && <section className="card sources-card">
         <div className="sources-head">
-          <div className="sources-title-wrap">
-            <h2 className="card-title">
-              已导入材料
-            </h2>
-            <span className="badge badge-blue">{state.files.length} 份材料</span>
-          </div>
+          <h2 className="card-title">研究材料（{state.files.length}）</h2>
           <div className="material-tools">
-          <BatchAction title="批量删除材料" hint={deleteHint} disabled={disabled}
-            items={fileItems(state.files.filter(canRemove))} run={item=>changeFile(item.file,"delete")} refresh={refresh} />
-          {audioFile && videoFile && <button
-            type="button"
-            className="btn btn-sm"
-            onClick={()=>setCalibrate(true)}
-          >
-            调整时间偏移
-          </button>}
+            {!state.demo && <details className="source-options" name="material-actions">
+              <summary className="btn btn-sm">更多</summary>
+              <div className="source-options-body">
+                <BatchAction title="批量删除材料" hint={deleteHint} disabled={disabled}
+                  items={fileItems(state.files.filter(canRemove))} run={item=>changeFile(item.file,"delete")} refresh={refresh} />
+                {importHelp}
+              </div>
+            </details>}
+            {audioFile && videoFile && <button type="button" className="btn btn-sm" disabled={disabled||!!videoBlocked||audioFile.state==="missing"}
+              onClick={()=>{setPoints(["","","",""]);setCalibrate(true)}}>
+              {audioFile.aligned?"调整录音时间":"确认录音时间"}
+            </button>}
+            {!state.demo&&state.files.length>0&&<button type="button" className="btn btn-sm" disabled={disabled}
+              onClick={()=>navigate("prepare")}>划分交互单元</button>}
           </div>
         </div>
 
@@ -379,18 +406,17 @@ function SourcesInner({ state }: { state: AppState }) {
           <table className="table sources-table">
             <thead>
               <tr>
-                <th>文件</th>
-                <th>材料类型</th>
-                <th>时长或范围</th>
-                <th>对齐方式</th>
-                <th>检验</th>
+                <th>材料名称</th>
+                <th>类型</th>
+                <th>时长 / 条数</th>
+                <th>使用状态</th>
                 <th className="th-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {state.files.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="td-empty">
+                  <td colSpan={5} className="td-empty">
                     暂无材料
                   </td>
                 </tr>
@@ -398,79 +424,46 @@ function SourcesInner({ state }: { state: AppState }) {
                 state.files.map((f) => {
                   const ft = fileType(f.name);
                   const entries = state.evidence.filter(e=>e.media_id===f.media_id);
-                  const chatCount = entries.length;
-                  const chatTimed = entries.some(evidenceHasTime);
-                  const rolesOk = chatCount>0 && entries.every(e=>e.actor==="student" || e.actor==="ai");
-                  const range =
-                    ft === "video" || ft === "audio"
-                      ? state.duration > 0
-                        ? fmtTime(f.duration_ms || state.duration * 1000)
-                        : "—"
-                      : ft === "text"
-                        ? chatCount > 0
-                          ? `${chatCount} 条消息`
-                          : fmtBytes(f.size)
-                        : fmtBytes(f.size);
-                  const align =
-                    ft === "video"
-                      ? "原片基准"
-                      : extOf(f.name)==="csv"?"原片毫秒": ft === "audio"
-                        ? "偏移 "+(f.offset_ms||0)+" ms"
-                        : ft === "text"
-                          ? chatTimed
-                            ? "消息时间戳"
-                            : "无时间文本"
-                          : "字幕时间";
-                  const check =
-                    ft === "video"
-                      ? videoBlocked ? { label: "请检查视频文件", tone: "amber" } : { label: "可读取", tone: "green" }
-                      : ft === "audio"
-                        ? { label: f.state==="unaligned"?"未对齐":"可用", tone: f.state==="unaligned"?"amber":"green" }
-                        : ft === "text"
-                          ? rolesOk
-                            ? { label: "角色已核对", tone: "green" }
-                            : { label: "待核对", tone: "amber" }
-                          : { label: "已读取", tone: "green" };
-                  const actionLabel =
-                    ft === "video" ? "预览" : ft === "audio" ? "试听" : "查看";
+                  const manual = f.kind === "manual";
+                  const missing = f.state === "missing";
+                  const playable = ft === "video" || ft === "audio";
+                  const length = f.duration_ms || (ft === "video" ? state.duration * 1000 : 0);
+                  const amount = playable ? (length > 0 ? fmtTime(length) : "—")
+                    : entries.length ? entries.length + " 条" : "—";
+                  const [status,tone] = materialStatus(f, entries, !!videoFile, !!audioFile, !!videoBlocked);
+                  const name = materialLabel(f,state);
+                  const actionLabel = ft==="video"?"预览":ft==="audio"?"试听":"查看";
+                  const relink = f.external && f.media_id && playable ? (
+                    <button type="button" className="btn btn-sm source-relink" disabled={disabled} onClick={()=>{
+                      setPathTarget(f);setPathError("");setPathOpen(true);
+                    }}>重新选择原文件</button>
+                  ) : null;
+                  const more = showRemove(f) || (relink && !missing);
                   return (
                     <tr key={f.media_id || f.name}>
-                      <td className="td-strong">
-                        {materialLabel(f)}
-                        {f.external ? <span className="badge badge-gray sources-ref-badge">引用</span> : null}
-                      </td>
-                      <td>{f.kind==="manual"?"手工记录":fileTypeLabel(f.name)}</td>
-                      <td>{f.kind==="manual"?entries.length+" 条":range}</td>
-                      <td>{f.kind==="manual"?"手工定位":align}</td>
-                      <td>
-                        <span className={`badge badge-${check.tone}`}>{check.label}</span>
-                      </td>
+                      <td className="td-strong">{name}</td>
+                      <td>{manual?"手动补录":fileTypeLabel(f.name)}</td>
+                      <td>{amount}</td>
+                      <td><span className={"badge badge-"+tone}>{status}</span></td>
                       <td className="td-right">
-                        <span className="row-actions">
-                          {f.external && f.media_id && (ft === "video" || ft === "audio") ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => {
-                                setPathTarget(f);
-                                setPathError("");
-                                setPathOpen(true);
-                              }}
-                            >
-                              重新关联
-                            </button>
-                          ) : null}
-                          <button type="button" className="btn btn-sm" onClick={() => setPreview(f)}>
+                        <div className="row-actions">
+                          {missing && relink ? relink : <button type="button" className="btn btn-sm" disabled={missing && playable} onClick={()=>setPreview(f)}>
                             {actionLabel} <IconArrowUpRight size={13} />
-                          </button>
-                          {showRemove(f) && <RemoveTrigger label={"删除材料「"+materialLabel(f)+"」"}
-                            disabled={disabled || !!removalBlock(f)}
-                            describedBy={removalBlock(f)?"protected-"+f.media_id:undefined}
-                            onClick={()=>confirmRemoval(f)}/>}
-                        </span>
-                        {showRemove(f) && removalBlock(f) && <small className="material-protection" id={"protected-"+f.media_id}>
-                          {removalBlock(f)}，暂不可删除
-                        </small>}
+                          </button>}
+                          {more && <details className="source-options" name="material-actions">
+                            <summary className="btn btn-sm" aria-label={name+"的更多操作"}>···</summary>
+                            <div className="source-options-body">
+                              {!missing && relink}
+                              {showRemove(f) && <RemoveTrigger label={"删除材料「"+name+"」"}
+                                disabled={disabled || !!removalBlock(f)}
+                                describedBy={removalBlock(f)?"protected-"+f.media_id:undefined}
+                                onClick={()=>confirmRemoval(f)}/>}
+                              {removalBlock(f) && <span className="material-protection" id={"protected-"+f.media_id}>
+                                {removalBlock(f)}，无法删除
+                              </span>}
+                            </div>
+                          </details>}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -480,45 +473,40 @@ function SourcesInner({ state }: { state: AppState }) {
           </table>
         </div>
 
-        {hasAudioFile(state.files) && hasVideoFile(state.files) && (
-          <div className="sources-note">整片分析可选录屏原声。独立录音需在选段后打开「本机处理工具」转写，不会随视频发送。</div>
-        )}
-
         <div className="sources-foot">
-          {videoFile && !videoBlocked && !state.demo && <button className="btn btn-sm" onClick={()=>navigate(analysisPath(state,"choose"))}>自定义时间段</button>}
+          {videoFile && !videoBlocked && !state.demo && <button className="btn btn-sm" onClick={()=>navigate(analysisPath(state,"choose"))}>选择分析片段</button>}
           {state.evidence.length > 0 && (
-            <button type="button" className="btn" onClick={() => navigate("transcript")}>文字校对（可选）</button>
+            <button type="button" className="btn" onClick={() => navigate("transcript")}>校对文字</button>
           )}
           <button type="button" className="btn btn-primary"
-            disabled={videoBlocked || !(state.duration>0 || state.evidence.length)}
-            onClick={() => navigate(videoFile && !state.demo ? analysisPath(state,"runs") : state.duration>0 ? "clips?analysis=1" : "runs")}>
-            {videoFile && !state.demo ? "视频分析" : "开始分析"}
+            disabled={!state.id} onClick={() => navigate("student")}>
+            查看学生分析
             <IconArrowRight size={16} />
           </button>
         </div>
       </section>}
 
       {state.deleted_files.length>0 && <details className="card sources-card material-trash">
-        <summary>已删除材料（{state.deleted_files.length}）</summary>
+        <summary>回收站（{state.deleted_files.length}）</summary>
         <div className="material-tools">
           <span>仅限本次录制，删除不会释放磁盘空间。</span>
-          <BatchAction title="批量恢复材料" hint="恢复所选材料及校订。手工补录会一并恢复对应行为。已有音视频不会被覆盖。"
+          <BatchAction title="批量恢复材料" hint="恢复所选材料及校订。手动补录会一并恢复对应行为。已有音视频不会被覆盖。"
             items={fileItems(state.deleted_files)} disabled={disabled} run={item=>changeFile(item.file,"restore")} refresh={refresh} />
         </div>
         {state.deleted_files.map(f=><div className="material-trash-row" key={f.media_id}>
-          <span>{f.kind==="manual" ? materialLabel(f)+" · 含行为草稿" : f.name+" · "+(f.external?"引用":"副本")+" · "+f.media_id?.slice(-6)}</span>
+          <span>{f.kind==="manual" ? materialLabel(f,state)+" · 含行为草稿" : f.name+" · "+(f.external?"原文件":"项目副本")}</span>
           <button className="btn btn-sm" disabled={disabled} onClick={()=>void updateFile(f,"restore")}><IconRestore size={16}/>恢复</button>
         </div>)}
       </details>}
-      {removing && <Modal title={"删除材料「"+materialLabel(removing)+"」？"} width={460}
+      {removing && <Modal title={"删除材料「"+materialLabel(removing,state)+"」？"} width={460}
         busy={materialBusy} onClose={()=>setRemoving(null)} footer={<>
           <button className="btn" disabled={materialBusy} onClick={()=>setRemoving(null)}>取消</button>
           <button className="btn btn-danger-ghost" disabled={materialBusy}
             onClick={()=>void updateFile(removing,"delete")}>确认删除</button>
         </>}>
         <p className="delete-detail">{removing.kind==="manual"
-          ? "这条补录和对应的行为草稿会一起移入“已删除材料”，随时可以恢复。"
-          : "这份材料会移入“已删除材料”，随时可以恢复。原文件、项目副本和校订都会保留。"}</p>
+          ? "这条补录和对应的行为草稿会一起移入“回收站”，随时可以恢复。"
+          : "这份材料会移入“回收站”，随时可以恢复。原文件、项目副本和校订都会保留。"}</p>
         {removeError && <p className="inline-error" role="alert">{removeError}</p>}
       </Modal>}
       {newOpen ? (
@@ -535,11 +523,11 @@ function SourcesInner({ state }: { state: AppState }) {
 
       {pathOpen ? (
         <PathModal
-          title={pathTarget === "new" ? "引用本地文件" : `重新关联 ${pathTarget.name}`}
+          title={pathTarget === "new" ? "选择原文件" : `重新选择原文件 · ${pathTarget.name}`}
           hint={
             pathTarget === "new"
-              ? "输入文件的绝对路径（例如 /Users/你/Desktop/录屏.mp4）。引用后文件保留在原位置，不复制进项目。"
-              : "原文件已被移动或改名时，输入它的新位置。摘要一致才会更新；证据与编码保持不变。"
+              ? "请粘贴文件的完整路径。文件保留在原位置。"
+              : "原文件已被移动或改名时，输入它的新位置。摘要一致才会更新，原有编码已保留。"
           }
           busy={pathBusy}
           error={pathError}
@@ -563,12 +551,26 @@ function SourcesInner({ state }: { state: AppState }) {
         />
       ) : null}
 
-      {calibrate&&<Modal title="录音与原片校时" onClose={()=>setCalibrate(false)}
-        footer={<button className="btn btn-primary" disabled={points.some(p=>!p.trim())} onClick={()=>alignAudio().catch(()=>toast("校时未保存","err"))}>确认偏移</button>}>
-        <p>输入两个相同事件在原片和录音中的位置，单位为秒。偏移仅用于后续转写，保留已有证据。</p>
-        {["原片位置 1","录音位置 1","原片位置 2","录音位置 2"].map((label,i)=>
-          <label key={i} className="field">{label}<input type="number" className="input" min="0" step=".001" value={points[i]}
-            onChange={e=>setPoints(points.map((v,j)=>i===j?e.target.value:v))}/></label>)}
+      {calibrate&&<Modal title="确认录音和录屏的时间" busy={aligning} onClose={()=>setCalibrate(false)}
+        footer={<>
+          <button className="btn" data-initial-focus disabled={aligning} onClick={()=>setCalibrate(false)}>取消</button>
+          <button className="btn btn-primary" disabled={!complete||!!error||aligning} onClick={alignAudio}>
+            {aligning?"保存中…":drift?"暂不使用这份录音":"保存"}</button>
+        </>}>
+        <p>在录屏和录音里找出两处相同的内容，按先后顺序填写时间。</p>
+        <table className="table audio-points">
+          <thead><tr><th>位置</th><th>录屏时间</th><th>录音时间</th></tr></thead>
+          <tbody>{["第一处","第二处"].map((point,row)=>
+            <tr key={point}><th scope="row">{point}</th>{["录屏时间","录音时间"].map((label,col)=>{
+              const i = row*2+col;
+              return <td key={label}><input type="text" className="input" aria-label={point+label}
+                disabled={aligning} placeholder="00:00:00" value={points[i]}
+                onChange={e=>setPoints(points.map((v,j)=>i===j?e.target.value:v))}/></td>;
+            })}</tr>)}</tbody>
+        </table>
+        {error?<p role="alert" className="inline-error">{error}</p>:complete&&(drift?
+          <p role="alert" className="inline-error">两次计算结果相差超过半秒。请重新检查，或暂停合用录音。</p>:
+          <p role="status">录音{audioStartLabel(offset)}。已保存的片段保持不变。</p>)}
       </Modal>}
       {preview ? <FilePreviewModal state={state} file={preview} onRemove={canRemove(preview) && !disabled ? ()=>confirmRemoval(preview) : undefined} onClose={() => setPreview(null)} /> : null}
 
@@ -614,7 +616,7 @@ function PathModal({ title, hint, busy, error, onClose, onSubmit }: {
     >
       <p className="muted-note" style={{ marginTop: 0 }}>{hint}</p>
       <label className="field">
-        <span className="field-label">文件绝对路径</span>
+        <span className="field-label">文件位置</span>
         <input
           className="input"
           value={path}
@@ -622,7 +624,7 @@ function PathModal({ title, hint, busy, error, onClose, onSubmit }: {
           placeholder="/Users/…/录屏.mp4"
           autoFocus
           disabled={busy}
-          aria-label="文件绝对路径"
+          aria-label="文件位置"
         />
       </label>
       {error ? (
@@ -642,22 +644,19 @@ function FilePreviewModal({ state, file, onClose, onRemove }: { state: AppState;
   const showList = ft === "text" || ft === "subtitle" || file.kind==="manual" ? (file.media_id?
     state.evidence.filter(e=>e.media_id===file.media_id):chatList.length?chatList:state.evidence) : [];
 
+  const speakersKnown = ft==="text" && extOf(file.name)!=="csv" && showList.length>0 &&
+    showList.every(e=>e.actor==="student" || e.actor==="ai");
+
   return (
     <Modal
-      title={`${ft === "audio" ? "试听" : ft === "video" ? "预览" : "查看"} · ${materialLabel(file)}`}
-      subtitle={file.kind==="manual"?"手工记录":`${fileTypeLabel(file.name)} · ${fmtBytes(file.size)}${state.demo ? " · 虚构样例" : ""}`}
+      title={`${ft === "audio" ? "试听" : ft === "video" ? "预览" : "查看"} · ${materialLabel(file,state)}`}
+      subtitle={file.kind==="manual" ? "手动补录 · "+(file.manual_start_ms==null?"未标注时间":fmtTime(file.manual_start_ms,true))
+        : fileTypeLabel(file.name)+" · "+(state.demo?"演示材料":file.external?"原文件":"项目副本")+(speakersKnown ? " · 已识别发言人" : "")}
       onClose={onClose}
       width={780}
       footer={
         <div className="modal-actions">
-          <span className="modal-foot-note">
-            {ft === "audio"
-              ? "这里播放原始录音，转写时按已设置的时间偏移对齐。"
-              : ft === "video"
-                ? "录屏原片支持按 Range 读取；仅用于核对，不在此处运行模型。"
-                : "文字证据保留角色与原文；没有时间的文字不生成虚假时间戳。"}
-          </span>
-          {onRemove && <RemoveTrigger label={"删除材料「"+materialLabel(file)+"」"} onClick={onRemove}/>}
+          {onRemove && <RemoveTrigger label={"删除材料「"+materialLabel(file,state)+"」"} onClick={onRemove}/>}
           <button type="button" className="btn" onClick={onClose}>
             关闭
           </button>
@@ -673,10 +672,9 @@ function FilePreviewModal({ state, file, onClose, onRemove }: { state: AppState;
         ) : state.media ? (
           <div className="preview-media">
             <video className="preview-video" src={file.media_id?"/api/v1/sessions/"+state.id+"/media/"+file.media_id:mediaUrl(state.id)} controls preload="metadata" playsInline />
-            <p className="muted-note">原片总时长 {state.duration > 0 ? fmtTime(state.duration * 1000) : "未知"}；支持 Range 分段读取。</p>
           </div>
         ) : (
-          <div className="preview-empty">当前会话没有可预览的视频文件，可能素材已失效，请重新导入对应材料。</div>
+          <div className="preview-empty">无法播放，请检查录屏文件。</div>
         )
       ) : ft === "audio" ? (
         state.demo ? (
@@ -700,15 +698,15 @@ function FilePreviewModal({ state, file, onClose, onRemove }: { state: AppState;
         ) : state.media ? (
           <div className="preview-media">
             <audio className="preview-audio" src={file.media_id?"/api/v1/sessions/"+state.id+"/media/"+file.media_id:mediaUrl(state.id)} controls preload="metadata" />
-            <p className="muted-note">独立录音按原片时间 +0.00 s 对齐；若首尾漂移需人工核对，本版不自动合并。</p>
+            {hasVideoFile(state.files) && <p>{file.aligned ? "录音"+audioStartLabel(file.offset_ms) : "与录屏一起使用前，请确认录音时间。"}</p>}
           </div>
         ) : (
-          <div className="preview-empty">当前会话没有可试听的录音文件，请重新导入对应材料。</div>
+          <div className="preview-empty">无法试听，请检查录音文件。</div>
         )
       ) : (
         <div className="preview-text">
           {showList.length === 0 ? (
-            <div className="preview-empty">尚未解析到文字证据。导入 TXT / SRT / CSV 后，可在复核页对照原文。</div>
+            <div className="preview-empty">暂无可查看的文字</div>
           ) : (
             <div className="text-panel-list">
               {showList.map((ev, i) => (
@@ -716,7 +714,7 @@ function FilePreviewModal({ state, file, onClose, onRemove }: { state: AppState;
                   <span className="text-msg-meta">
                     <span className="text-msg-idx">#{i + 1}</span>
                     <span className={`role-chip role-${ev.actor}`}>{evidenceActorLabel(ev.actor)}</span>
-                    {evidenceHasTime(ev) ? <span className="text-msg-time">{fmtTime(ev.t)}</span> : <span className="text-msg-notime">无时间</span>}
+                    {evidenceHasTime(ev) ? <span className="text-msg-time">{fmtTime(ev.t)}</span> : <span className="text-msg-notime">未标注时间</span>}
                   </span>
                   <span className="text-msg-body">{ev.text}</span>
                 </div>

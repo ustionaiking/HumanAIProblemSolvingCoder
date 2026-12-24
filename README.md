@@ -3,7 +3,7 @@
 **人机协同问题解决过程编码工作台**<br>
 A research workbench for coding how students solve problems with AI
 
-[中文](#中文) · [English](#english) · [本地运行 / Quick start](#quick-start) · [示例编码表 / Sample codebook](backend/fixtures/book.csv)
+[中文](#中文) · [English](#english) · [本地运行 / Quick start](#quick-start) · [环境配置与更新 / Setup and updates](docs/环境配置与更新.md) · [示例编码表 / Sample codebook](backend/fixtures/book.csv)
 
 **AI 列出了两种方案，就能说学生比较过它们吗？**<br>
 **If AI offers two options, has the student actually compared them?**
@@ -15,6 +15,8 @@ Xingji aligns screen recordings, spoken explanations and chat messages on a time
 ## Quick start
 
 **macOS · Python 3.11 · FFmpeg / ffprobe**
+
+已有安装请先看[更新步骤](docs/环境配置与更新.md#4-更新已有安装)，备份工作区后再拉取新版。首次试用可直接执行下方命令。
 
 已下载 ZIP 的用户先解压，在含 `main.py` 的目录打开终端，跳过前两行。安装依赖时通常需要联网。前端已构建，无需另启前端服务器或安装 Node.js。导入音视频前请确认 `ffmpeg` 和 `ffprobe` 可用。<br>
 Already downloaded the ZIP? Open a terminal in the extracted folder containing `main.py` and skip the first two lines. The UI is prebuilt. Install FFmpeg for recordings.
@@ -30,7 +32,7 @@ bash scripts/start.sh
 默认打开 [http://127.0.0.1:18779](http://127.0.0.1:18779)。以后在同一目录运行 `bash scripts/start.sh`，也可双击 `启动行迹.command`。按 `Ctrl+C` 停止服务。<br>
 The app opens on the local address above. On later runs, double-click `启动行迹.command`. Press `Ctrl+C` to stop the server.
 
-**第一次打开**，在「项目管理」点「查看示例」，进入工作台选一条行为，核对原始证据和编码。示例采用虚构记录，不含可播放的实验原片。要导入自己的文件，请返回「项目管理」新建项目。
+**第一次打开**，在「项目管理」点「查看示例」（已有项目时从「更多」进入），进入工作台选一条行为，核对原始证据和编码。示例采用虚构记录，不含可播放的实验原片。要导入自己的文件，请返回「项目管理」新建项目。
 
 | 我想做什么 | 需要自己准备什么 | 在哪里操作 |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ import { getState, getJson, postJson, postJsonRaw, mediaUrl } from "../api/clien
 import { useApp } from "../store";
 import type { AppState, RecognizeKind, RecognizeStatus, WorkspaceSettings } from "../types";
 import { ClipsPage } from "./Clips";
-import { coverageParts, type Coverage, reviewStatus, analysisPath, rememberAnalysis, type AnalysisMode, reviewRecords, videoRanges, evidenceHasTime, fmtDuration, fmtRange, fmtTime } from "../utils";
+import { audioStartLabel, coverageParts, type Coverage, reviewStatus, analysisPath, rememberAnalysis, type AnalysisMode, reviewRecords, videoRanges, evidenceHasTime, fmtDuration, fmtRange, fmtTime } from "../utils";
 import { IconAlert, IconArrowRight, IconCheck, IconSearch, IconSparkles, IconMonitor, IconClip, IconClock, IconBook, IconFile } from "../components/Icons";
 
 export function RunsPage() {
@@ -223,10 +223,10 @@ function RecognizePanel({ state, hasClip, report }: { state: AppState; hasClip: 
         {option("transcribe", "口述转写 · 本机 Whisper", "把选段内语音转成带时间的文字证据")}
         {option("ocr", "屏幕文字识别 · Mac Vision", "每 4 秒取一帧识别画面文字，作为录屏证据", hasVideo ? undefined : "当前会话没有录屏画面")}
       </div>
-      {state.files.some(f=>f.kind==="audio")&&hasVideo&&<label>口述音源
+      {state.files.some(f=>f.kind==="audio")&&hasVideo&&<label>选择录音
         <Choice className="input" disabled={running||starting} value={audio} onChange={nextValue=>setAudio(nextValue)}>
-          <option value="">录屏音轨</option>{state.files.filter(f=>f.kind==="audio").map(f=>
-            <option key={f.media_id} value={f.media_id}>{f.name} · 偏移 {f.offset_ms} ms</option>)}
+          <option value="">录屏原声</option>{state.files.filter(f=>f.kind==="audio").map(f=>
+            <option key={f.media_id} value={f.media_id}>{f.name} · {f.state==="missing"?"找不到原文件":f.aligned?audioStartLabel(f.offset_ms):"请确认录音时间"}</option>)}
         </Choice></label>}
       {(running||status.state==="paused")&&<div className="x-options">
         <button className="btn" disabled={starting} onClick={()=>control(running?"pause":"resume")}>{running?"暂停后续分段":"继续识别"}</button>
@@ -299,7 +299,7 @@ function RunsInner({ state }: { state: AppState }) {
     : textOnly
       ? state.evidence.some((e) => evidenceHasTime(e))
         ? "仅字幕/文字材料（无音视频原片，按条目时间初筛）"
-        : "纯文字材料（无时间戳，按消息顺序初筛）"
+        : "纯文字材料（未标注时间，按消息顺序初筛）"
       : "尚未确认选段";
   const bookText = `${state.demo ? "行为编码示例" : state.book.length ? "研究者编码表" : "未导入编码表"} · ${state.book.length} 项`;
   const modelText = state.demo ? "离线演示 · 固定样例响应" : "离线文字规则初筛 · 不调用外部模型";
@@ -309,7 +309,7 @@ function RunsInner({ state }: { state: AppState }) {
   const hasScreen = state.demo || state.evidence.some((e) => e.kind === "screen");
 
   const steps = state.demo
-    ? ["读取虚构材料", "按原片时间对齐证据", "载入示例候选编码", "进入编码工作台"]
+    ? ["读取虚构材料", "按录屏时间排列记录", "载入示例候选编码", "进入编码工作台"]
     : ["准备本机选区", "文字规则初筛（本机）", "生成候选事件", "进入编码工作台"];
 
   const run = async () => {
@@ -420,7 +420,7 @@ function RunsInner({ state }: { state: AppState }) {
       {(full||videoSelection) && <FullVideo studio={studio?{range,choices}:undefined} selected={videoSelection} key={[state.id,state.active_book,mode,full,videoSelection,state.start,state.end].join(":")} state={state} extract={extract} configQuery={configQuery} onBusy={setModelBusy}/>}
       {!full && !state.demo && hasClip && state.workspace.filters.phase==="exclude" && <p>此时段已排除，请调整分析范围。</p>}
       {!full && !videoSelection && !state.demo && hasClip && state.workspace.filters.phase!=="exclude" && <ModelCoding key={[state.id,state.start,state.end,state.active_book,mode].join(":")} state={state} extract={extract} configQuery={configQuery} onBusy={setModelBusy}/>}
-      {!extract && !full && (state.demo || hasClip || textOnly) && <details className="analysis-tools" open={state.demo || textOnly}>
+      {!extract && !full && (state.demo || hasClip || textOnly) && <details className="analysis-tools" open={state.demo || textOnly || route.params.has("local")}>
       <summary>{state.demo?"示例分析":textOnly?"文字分析":"本机处理工具"}{recognition&&" · "+recognition}</summary>
       {!state.demo && hasClip && <SegmentQueue state={state}/>}
       {!state.demo ? <RecognizePanel state={state} hasClip={hasClip} report={setRecognition} /> : null}
@@ -590,7 +590,7 @@ interface Preview {
   start_ms:number; end_ms:number; phase:string; prompt_version:number; book_version:string;
 }
 type Suggestion = Record<string,{codes:string[];reason:string}>;
-const sourceNames = {srt:"字幕",txt:"原始对话",log:"操作日志",whisper:"口述转写",ocr:"屏幕文字",frame:"抽帧（最多 8 张）"};
+const sourceNames = {srt:"字幕",txt:"原始对话",log:"操作记录",whisper:"口述转写",ocr:"屏幕文字",frame:"抽帧（最多 8 张）"};
 
 // A preview belongs to one mode and range. Leaving the page invalidates unused tickets.
 function usePreviewTicket(url:string) {
@@ -703,6 +703,7 @@ function ModelCoding({state,extract,onBusy,configQuery}:AnalysisProps) {
             onChange={e=>{if(e.target.checked) setSources([...sources,"video"]); else resetVideo()}}/> 连续视频</label>
           {sources.includes("video")&&<label><input type="checkbox" checked={withAudio}
             onChange={e=>setWithAudio(e.target.checked)}/> 附带录屏原声</label>}
+          {sources.includes("video")&&state.files.some(f=>f.kind==="audio")&&<span>单独导入的录音不会随视频发送，可在本机转成文字。</span>}
         </div>
         <div className="x-options">
           <NextSegment state={state}/>

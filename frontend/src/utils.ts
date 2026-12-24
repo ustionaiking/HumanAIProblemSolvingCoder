@@ -38,6 +38,11 @@ export function parseTimeToMs(input: string): number {
   return Math.round(sec * 1000);
 }
 
+export function audioStartLabel(offsetMs = 0): string {
+  if (!offsetMs) return "与录屏同时开始";
+  return "比录屏" + (offsetMs > 0 ? "晚" : "早") + "开始 " + Math.abs(offsetMs) / 1000 + " 秒";
+}
+
 export function fmtRange(startSec: number, endSec: number): string {
   return `${fmtTime(startSec * 1000)} – ${fmtTime(endSec * 1000)}`;
 }
@@ -50,11 +55,13 @@ export function fmtDuration(sec: number): string {
   return s === 0 ? `${m} 分钟` : `${m} 分 ${s} 秒`;
 }
 
-export function fmtBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+export function parseClockMs(value:string, signed=false){
+  const raw=value.trim();
+  const neg=signed&&raw.startsWith("-");
+  const part=neg?raw.slice(1):raw;
+  if(!/^(?:\d+:){0,2}\d+(?:\.\d{1,3})?$/.test(part)||part.split(":").slice(1).some(n=>Number(n)>=60))return NaN;
+  const ms=parseTimeToMs(part);
+  return Number.isSafeInteger(ms)?(neg?-ms:ms):NaN;
 }
 
 export function extOf(name: string): string {
@@ -68,18 +75,18 @@ export function fileType(name: string): FileType {
   const e = extOf(name);
   if (["mp4", "mov", "webm", "m4v"].includes(e)) return "video";
   if (["m4a", "wav", "mp3", "aac", "ogg"].includes(e)) return "audio";
-  if (e === "txt"||e === "csv") return "text";
+  if (e === "txt"||e === "md"||e === "csv") return "text";
   if (e === "srt") return "subtitle";
   return "other";
 }
 
 export function fileTypeLabel(name: string): string {
-  if (extOf(name)==="csv") return "操作日志";
+  if (extOf(name)==="csv") return "操作记录";
   switch (fileType(name)) {
     case "video":
       return "录屏";
     case "audio":
-      return "独立录音";
+      return "录音";
     case "text":
       return "对话";
     case "subtitle":
@@ -105,12 +112,13 @@ export function materialSummary(files: FileItem[]): string {
   const set: string[] = [];
   if (hasVideoFile(files)) set.push("录屏");
   if (hasAudioFile(files)) set.push("录音");
-  if (files.some((f) => fileType(f.name) === "text")) set.push("对话");
+  if (files.some(f => fileTypeLabel(f.name) === "对话")) set.push("对话");
+  if (files.some(f => extOf(f.name) === "csv")) set.push("操作记录");
   if (files.some((f) => fileType(f.name) === "subtitle")) set.push("字幕");
   return set.length ? set.join(" · ") : "—";
 }
 
-export const ALLOWED_UPLOAD_EXT = ["mp4", "wav", "m4a", "txt", "srt", "csv"];
+export const ALLOWED_UPLOAD_EXT = ["mp4", "wav", "m4a", "md", "txt", "srt", "csv"];
 
 export function actorLabel(actor: string): string {
   return evidenceActorLabel(actor);
@@ -120,7 +128,7 @@ export function evidenceActorLabel(actor: string): string {
   if (actor === "student") return "学生";
   if (actor === "ai") return "AI";
   if (actor === "researcher") return "研究者";
-  return "未知主体";
+  return "未确认身份";
 }
 
 export function statusLabel(status: EventStatus): string {
@@ -215,7 +223,7 @@ export function isUntimedEvent(e: { start: number; end: number }): boolean {
 }
 
 export function fmtEventTime(ms: number, untimed = false, withMs = false): string {
-  return untimed ? "无时间" : fmtTime(ms, withMs);
+  return untimed ? "未标注时间" : fmtTime(ms, withMs);
 }
 
 export function deriveSessionStatus(state: AppState): { label: string; tone: "green" | "amber" | "gray" | "blue" } {
@@ -430,6 +438,10 @@ export function rememberAnalysis(id:string, whole:boolean, mode:AnalysisMode) {
   if (!id) return;
   try { sessionStorage.setItem("analysis:"+id, (whole?"full":"clip")+":"+mode) } catch {}
 }
+export function studentPath(task:string,ref?:{set_id:string;unit:string}) {
+  return "student?"+new URLSearchParams({task,...(ref?{ref:ref.set_id+"."+ref.unit}:{})});
+}
+
 export function analysisPath(state:AppState, page:"runs"|"review"|"export"|"choose", full?:boolean, mode?:AnalysisMode) {
   let stored = "";
   try { stored = sessionStorage.getItem("analysis:"+state.id) || "" } catch {}

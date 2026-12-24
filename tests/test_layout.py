@@ -7,7 +7,7 @@ FILES = {"AGENTS.md", "README.md", "main.py", "启动行迹.command"}
 FOLDERS = {"frontend", "backend", "tests", "docs", "scripts"}
 LOCAL_FILES = {".DS_Store", ".gitignore", "xingji.env", ".env"}
 LOCAL_FOLDERS = {
-    "data", "实验视频", "release", ".venv", ".idea", ".vscode",
+    "data", "测试材料", "实验视频", "release", ".venv", ".idea", ".vscode",
     ".xingji-before-layout", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 }
 

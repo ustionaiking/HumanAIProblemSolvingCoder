@@ -52,7 +52,8 @@ export function Modal({
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const node = dialogRef.current;
     if (node) {
-      const first = node.querySelector<HTMLElement>(FOCUSABLE);
+      const first = node.querySelector<HTMLElement>("button[data-initial-focus]:not([disabled])")
+        ?? node.querySelector<HTMLElement>(FOCUSABLE);
       (first || node).focus({ preventScroll: true });
     }
     return () => {

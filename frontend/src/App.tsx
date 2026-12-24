@@ -3,6 +3,8 @@ import { analysisReturn } from "./utils";
 import { getJson } from "./api/client";
 import { AppProvider, useApp } from "./store";
 import { AppShell } from "./components/AppShell";
+import { StudentPage } from "./pages/Student";
+import { UnitsPage } from "./pages/Units";
 import { HomePage } from "./pages/Home";
 import { SourcesPage } from "./pages/Sources";
 import { TranscriptPage } from "./pages/Transcript";
@@ -60,6 +62,11 @@ function Router() {
   const back = (route.path==="codebook"||route.path==="models") && analysisReturn(state.id,route.params);
   let page = <HomePage />;
   switch (route.path) {
+    case "prepare":
+    case "units":
+    case "agreement":
+      page = <UnitsPage key={state.id+route.path+route.params.toString()} mode={route.path} />;
+      break;
     case "sources":
       page = <SourcesPage />;
       break;
@@ -77,6 +84,9 @@ function Router() {
       break;
     case "settings":
       page = <SettingsPage />;
+      break;
+    case "student":
+      page = <StudentPage key={[state.id,state.reviewer_id].join(":")} />;
       break;
     case "runs":
       page = <RunsPage />;

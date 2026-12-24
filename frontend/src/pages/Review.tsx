@@ -40,7 +40,7 @@ function normFinalActor(ev: EventItem): Actor {
   return ev.actor;
 }
 
-const sourceLabel = (k:string) => ({srt:"字幕",txt:"对话",log:"操作日志",whisper:"转写",ocr:"屏幕文字",manual:"手工",frame:"画面"} as Record<string,string>)[k]||k;
+const sourceLabel = (k:string) => ({srt:"字幕",txt:"对话",log:"操作记录",whisper:"转写",ocr:"屏幕文字",manual:"手工",frame:"画面"} as Record<string,string>)[k]||k;
 
 function originLabel(event: EventItem, hidden:boolean) {
   if (event.origin==="manual") return "手工补录";
@@ -121,7 +121,7 @@ export function ReviewStats({events,demo=false}:{events:EventItem[];demo?:boolea
     errors.set(type,(errors.get(type)||0)+1);
   }
   return <details className="bench-stats">
-    <summary>本范围 AI 纠错统计 · {reviewed.length ? reviewed.length+" 条已判定" : "暂无数据"} · 人工补录通过复核 {manual} 条</summary>
+    <summary>本范围 AI 编码错误统计 · {reviewed.length ? reviewed.length+" 条已判定" : "暂无数据"} · 人工补录通过复核 {manual} 条</summary>
     {!!reviewed.length && <div className="x-options">
       {[["accepted","直接采纳"],["modified","修改后确认"],["excluded","不纳入"]].map(([key,label])=>{
         const n=reviewed.filter(e=>e.decision===key).length;
@@ -969,7 +969,7 @@ function ReviewInner({ state }: { state: AppState }) {
                   <span>{refs[0].text || "回看本条画面"}</span>
                 </button>}
                 <details className="bench-evidence" key={selected.id} open={!refs.length}>
-                  <summary>原始证据（{refs.length}）与指标定义</summary>
+                  <summary>原始材料与编码依据（{refs.length}）</summary>
                   {book.filter(c=>codes.includes(c.id)||(!hidden&&selected.codes.includes(c.id))).map(c=><p className="rv-desc" key={c.id}><strong>{c.label}</strong>　{c.definition}</p>)}
                 <div className="ev-list">
                   {refs.length === 0 ? (
@@ -1132,7 +1132,7 @@ function ReviewInner({ state }: { state: AppState }) {
             <IconClip size={15}/>{atEnd?"选择时段":manual?"选择复核范围":"从播放位置选段"}
           </button>
         </>}
-        {!selection && <details className="bench-options"><summary>复核工具</summary>
+        {!selection && <details className="bench-options"><summary>编码检查工具</summary>
           <div className="x-options">
           <label>复核范围 <Choice className="input" disabled={dirty||saving} value={scope} onChange={nextValue=>setScope(nextValue)}>
             <option value="all">全部</option><option value="sample">抽样</option><option value="custom">自定义</option>
@@ -1161,7 +1161,7 @@ function ReviewInner({ state }: { state: AppState }) {
           <BatchAction key={state.id} title="批量标记草稿原因" disabled={saving || dirty} reason
             hint="仅标记尚未编辑的候选，保留建议，不提交复核结论。"
             items={events.filter(untouched).map(e=>({
-              id:e.id,label:(isUntimedEvent(e)?"未定位":fmtTime(e.start,true)+" – "+fmtTime(e.end,true))+" · "+e.id,
+              id:e.id,label:(isUntimedEvent(e)?"未标注时间":fmtTime(e.start,true)+" – "+fmtTime(e.end,true))+" · "+e.id,
               detail:e.refs.map(ref=>evidenceMap.get(ref)?.text).filter(Boolean).join(" ").slice(0,110),event:e
             }))}
             run={({event:e},note)=>putJsonRaw(session+"/events/"+e.id+"/draft",{
@@ -1170,7 +1170,7 @@ function ReviewInner({ state }: { state: AppState }) {
           <BatchAction key={"draft-"+state.id} title="删除复核草稿" disabled={saving || dirty}
             hint="可选一条或多条。只删除当前范围中勾选的个人草稿，无法撤销。保留行为、正式编码和复核历史。"
             items={events.flatMap(e=>e.draft ? [{
-              id:e.id,label:(isUntimedEvent(e)?"未定位":fmtTime(e.start,true)+" – "+fmtTime(e.end,true))+" · "+e.id,
+              id:e.id,label:(isUntimedEvent(e)?"未标注时间":fmtTime(e.start,true)+" – "+fmtTime(e.end,true))+" · "+e.id,
               detail:e.refs.map(ref=>evidenceMap.get(ref)?.text).filter(Boolean).join(" ").slice(0,110),draft:e.draft
             }] : [])}
             run={({id,draft})=>postJsonRaw(session+"/events/"+id+"/draft/delete",{
@@ -1194,7 +1194,7 @@ function ReviewInner({ state }: { state: AppState }) {
         </details>}
       </section>
       {!selection && (other.crossing>0 || other.untimed>0) && <div className="review-notice">
-        <span>选段外另有{other.crossing>0?" "+other.crossing+" 条跨界":""}{other.untimed>0?" "+other.untimed+" 条未定位":""}，不计入本选段。</span>
+        <span>选段外另有{other.crossing>0?" "+other.crossing+" 条跨界":""}{other.untimed>0?" "+other.untimed+" 条未标注时间":""}，不计入本选段。</span>
         <button className="btn btn-sm" disabled={saving} onClick={openFull}>到整次录制核对</button>
       </div>}
       {!selection && phaseIssues.length>0 && <div className="review-notice" role="status">
@@ -1244,10 +1244,10 @@ function ReviewInner({ state }: { state: AppState }) {
           {!selection && <div key={film?"video":view} className="review-context card">
             {!film && (view!=="timeline"||untimedOnly) && evidencePanel}
             {untimedOnly ? (
-              <section className="card text-order-card" aria-label="文字证据顺序">
+              <section className="card text-order-card" aria-label="原始文字记录">
                 <div className="text-order-head">
-                  <h2 className="card-title">文字证据顺序</h2>
-                  <span className="badge badge-gray">无时间戳</span>
+                  <h2 className="card-title">原始文字记录</h2>
+                  <span className="badge badge-gray">未标注时间</span>
                 </div>
                 <p className="muted-note">
                   点击证据可定位原文。
@@ -1432,7 +1432,7 @@ function ReviewInner({ state }: { state: AppState }) {
                     >
                       <option value="student">学生</option>
                       <option value="ai">AI</option><option value="researcher">研究者</option>
-                      <option value="unknown">未知主体</option>
+                      <option value="unknown">未确认身份</option>
                     </Choice>
                   </label>
                   <div className="field">
@@ -1715,7 +1715,7 @@ function AddEventModal({ state, entry, cursorMs, clipStartMs, clipEndMs, hasClip
   return (
     <Modal
       title="新建事件（手工补录）"
-      subtitle={limited ? "当前选段 "+rangeText : timed ? "整次录制 · 按录制时间填写" : "全部材料 · 无时间戳"}
+      subtitle={limited ? "当前选段 "+rangeText : timed ? "整次录制 · 按录制时间填写" : "全部材料 · 未标注时间"}
       onClose={onClose}
       dirty={dirty}
       dirtyMessage="补录内容尚未提交，关闭将丢失。"
@@ -1772,7 +1772,7 @@ function AddEventModal({ state, entry, cursorMs, clipStartMs, clipEndMs, hasClip
         >
           <option value="student">学生</option>
           <option value="ai">AI</option><option value="researcher">研究者</option>
-          <option value="unknown">未知主体</option>
+          <option value="unknown">未确认身份</option>
         </Choice>
       </label>
       <label className="field">

@@ -366,7 +366,7 @@ export function TranscriptPage() {
           ) : (
             <div className="transcript-no-media">当前会话只有文字材料。无时间消息按原始顺序排列，不会放到 00:00。</div>
           )}
-          <div className="transcript-player-note">点击右侧记录会跳至原片对应毫秒并暂停。切片仅改变当前视图，不清空记录。</div>
+          <div className="transcript-player-note">点击记录，跳到对应时间并暂停。</div>
           {selected ? <button type="button" className="link-btn" onClick={() => setShowOriginal((x) => !x)}>{showOriginal ? "收起原始材料" : "查看原始材料"}</button> : null}
           {showOriginal && selected ? <div className="transcript-original-file"><strong>来源：</strong>{selected.source}<br /><strong>原文序号：</strong>{selected.anchor.message_id || selected.ordinal + 1}<br /><strong>原始主体：</strong>{actorText(selected.original_actor)}</div> : null}
         </section>
@@ -382,9 +382,9 @@ export function TranscriptPage() {
             </Choice>
           </div>
           <BatchAction key={sid} title="批量标为存疑" disabled={dirty || loading || saveState==="saving"} reason
-            hint="仅列出当前筛选中尚未校对且没有草稿的记录，包含未定位文字。保留原文和发言者。"
+            hint="仅列出当前筛选中尚未校对且没有草稿的记录，包含未标注时间文字。保留原文和发言者。"
             items={[...filtered,...filteredUntimed].filter(r=>r.status==="pending" && !r.revision && !r.draft).map(r=>({
-              id:r.id,label:(r.start_ms===null?"未定位":fmtTime(r.start_ms,true))+" · "+r.source+" · "+(r.ordinal+1),
+              id:r.id,label:(r.start_ms===null?"未标注时间":fmtTime(r.start_ms,true))+" · "+r.source+" · "+(r.ordinal+1),
               detail:r.text.slice(0,120),actor:r.actor
             }))}
             run={(item,note)=>postJsonRaw("/api/v1/sessions/"+sid+"/evidence/"+item.id+"/corrections",{
@@ -394,7 +394,7 @@ export function TranscriptPage() {
           <BatchAction key={"draft-"+sid} title="删除校对草稿" disabled={dirty || loading || saveState==="saving"}
             hint="可选一条或多条。只删除当前筛选中勾选的个人草稿，无法撤销。保留原文和正式校订。"
             items={[...filtered,...filteredUntimed].flatMap(r=>r.draft ? [{
-              id:r.id,label:(r.start_ms===null?"未定位":fmtTime(r.start_ms,true))+" · "+r.source+" · "+(r.ordinal+1),
+              id:r.id,label:(r.start_ms===null?"未标注时间":fmtTime(r.start_ms,true))+" · "+r.source+" · "+(r.ordinal+1),
               detail:r.text.slice(0,120),draft:r.draft
             }] : [])}
             run={({id,draft})=>postJsonRaw("/api/v1/sessions/"+sid+"/evidence/"+id+"/draft/delete",{
@@ -405,7 +405,7 @@ export function TranscriptPage() {
             {loading ? <div className="td-empty">正在读取会话记录…</div> : null}
             {!loading && filtered.length === 0 && filteredUntimed.length === 0 ? <div className="td-empty">当前范围没有记录。可调整选段或筛选条件。</div> : null}
             {filtered.map(renderRow)}
-            {filteredUntimed.length ? <div className="transcript-untimed-title">未定位文字 · 按原顺序</div> : null}
+            {filteredUntimed.length ? <div className="transcript-untimed-title">未标注时间文字 · 按原顺序</div> : null}
             {filteredUntimed.map(renderRow)}
           </div>
         </section>

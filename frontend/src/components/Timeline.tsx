@@ -488,15 +488,15 @@ export function durationEnd(start:number,length:number,total:number){
   return Math.min(total,start+length);
 }
 
-export function DurationChoice({start,end,total,previous,disabled,audio=false,change}:{
-  start:number;end:number;total:number;previous:number;disabled:boolean;audio?:boolean;change:(end:number)=>void
+export function DurationChoice({start,end,total,previous,disabled,audio=false,bounded=false,change}:{
+  start:number;end:number;total:number;previous:number;disabled:boolean;audio?:boolean;bounded?:boolean;change:(end:number)=>void
 }){
   const [custom,setCustom]=useState(false);
   const [value,setValue]=useState("");
-  const lengths=[1,5,10,15,20,30,60].filter(n=>!audio||n<=10);
+  const lengths=[1,5,10,15,20,30,60].filter(n=>(!audio||n<=10)&&(!bounded||n*60000<=total-start));
   const length=end-start;
   const ms=parseTimeToMs(value);
-  const valid=Number.isSafeInteger(ms)&&ms>0&&(!audio||ms<=600000);
+  const valid=Number.isSafeInteger(ms)&&ms>0&&(!audio||ms<=600000)&&(!bounded||ms<=total-start);
   const apply=(duration:number)=>{change(durationEnd(start,duration,total));setCustom(false)};
   return <div className="duration-choice">
     <Choice className="input" disabled={disabled||start<0||start>=total||!Number.isSafeInteger(start)} aria-label="从起点取时长"
@@ -515,6 +515,7 @@ export function DurationChoice({start,end,total,previous,disabled,audio=false,ch
       <input className="input" aria-label="自定义时长" placeholder="分:秒.毫秒" disabled={disabled} value={value}
         aria-invalid={!valid} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&valid)apply(ms)}}/>
       <button className="btn btn-sm" disabled={disabled||!valid} onClick={()=>apply(ms)}>应用时长</button>
+      {bounded&&!valid&&<span role="alert">请输入有效时长，最长 {rangeClock(total-start)}。</span>}
     </div>}
   </div>
 }

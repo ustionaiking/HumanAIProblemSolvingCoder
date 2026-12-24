@@ -1,11 +1,10 @@
-import { reviewKey, reviewPoint, resumePath, fmtTime, reviewStatus } from "../utils";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { uploadRoster, downloadFile, getJson, postJson, postJsonRaw } from "../api/client";
 import { useApp } from "../store";
 import { downloadBlob } from "../utils";
 import { BatchAction, DeleteButton, Modal } from "../components/Modal";
 import { NewSessionModal } from "../components/NewSessionModal";
-import { IconRestore, IconTrash, IconArrowRight, IconClock, IconDownload, IconFolder, IconPlus, IconSearch } from "../components/Icons";
+import { IconRestore, IconTrash, IconChevronRight, IconChevronDown, IconClock, IconDownload, IconFolder, IconPlus, IconSearch } from "../components/Icons";
 
 type Project = {pending?:number; project_id:string; name:string; student_count:number; session_count:number; has_demo:number; archived_at:string|null};
 type Counts = {confirmed:number; pending:number; excluded:number; total:number};
@@ -47,6 +46,22 @@ export function HomePage() {
   </div>;
 }
 
+function useProjectTools(disabled:boolean) {
+  const [shown,setShown]=useState(false);
+  const trigger=useRef<HTMLButtonElement>(null);
+  const close=()=>setShown(false);
+  const toggle=<button type="button" ref={trigger} className="btn" disabled={disabled}
+    aria-expanded={shown} aria-controls={shown?"project-tools":undefined} onClick={()=>setShown(v=>!v)}>
+    更多<IconChevronDown size={15}/></button>;
+  function escape(event:React.KeyboardEvent) {
+    if(shown && event.key==="Escape" && event.currentTarget.contains(event.target as Node)){
+      close();
+      trigger.current?.focus();
+    }
+  }
+  return {shown,close,toggle,escape};
+}
+
 function ProjectList() {
   const {navigate, route, state, applyState, toast, refresh} = useApp();
   const [trash, setTrash] = useState(false);
@@ -56,13 +71,12 @@ function ProjectList() {
   const [problem, setProblem] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const form = route.params.get("new");
-  const point=state && reviewPoint(state);
-  const pending=state?.events.filter(e=>reviewStatus(e)==="pending").length||0;
   const projects = data?.items.filter(p => !!p.archived_at===trash && (!p.has_demo || p.student_count>0)) || [];
   useEffect(() => { input.current?.focus() }, [form]);
 
+  const tools=useProjectTools(busy);
   const firstProject = !trash && !!data && !error && !projects.length;
-  const newProject = <button className="btn btn-primary" onClick={() => {setName(""); setProblem(""); navigate("home?new=project")}}>
+  const newProject = <button className="btn btn-primary" disabled={busy} onClick={() => {setName(""); setProblem(""); navigate("home?new=project")}}>
     <IconPlus size={16}/>新建项目
   </button>;
   async function create() {
@@ -83,46 +97,46 @@ function ProjectList() {
       navigate("review");
     } catch(e) {toast(message(e),"err")} finally {setBusy(false)}
   }
-  return <>
+  function switchTrash() {
+    tools.close();
+    setTrash(!trash);
+  }
+  const demoButton=<button className="btn btn-sm" disabled={busy} onClick={demo}>查看示例</button>;
+  const showActions=trash||tools.shown;
+  return <div onKeyDown={tools.escape}>
     <div className="page-head">
-      <div>
-        <h1 className="page-title">{trash ? "项目回收站" : "项目管理"}</h1>
+      <h1 className="page-title">{trash ? "项目回收站" : "项目管理"}</h1>
+      <div className="head-actions">
+        {trash?<button className="btn" disabled={busy} onClick={switchTrash}>返回项目</button>:<>
+          {state?.id&&<button className="btn" disabled={busy} title={state.project+" / "+state.student+" / "+state.task}
+            onClick={()=>navigate("student")}><IconClock size={16}/>继续分析</button>}
+          {tools.toggle}
+          {newProject}
+        </>}
       </div>
     </div>
-    {!trash && state?.id && <div className="project-resume">
-      <div className="resume-info">
-        <span className="resume-label"><IconClock size={16}/>上次打开</span>
-        <strong>{state.project} / {state.student} · 第 {state.take_no||1} 次录制</strong>
-        <span className="muted-note">{point?"上次停在 "+fmtTime(point.cursor,true)+" · ":""}草稿 {pending} 条</span>
-      </div>
-      <button className="btn btn-primary" onClick={() => navigate(resumePath(state))}>
-        {pending?"继续复核":point||state.events.length?"继续工作":state.media?"选择分析范围":"查看材料"} <IconArrowRight size={14}/></button></div>}
-    <section className="card sessions-card">
-      <div className="directory-head">
-        <h2 className="card-title">{trash ? "已删除项目" : "研究项目"}{data && !error && <span className="directory-count">{projects.length}</span>}</h2>
-        <div className="head-actions">
-          <BatchAction key={String(trash)} title={trash?"批量恢复项目":"批量删除项目"} disabled={busy || !!error}
-            hint={trash?"所选项目将回到研究项目列表。":"移入回收站，可恢复。保留原始文件、学生、录制与复核记录。"}
-            items={projects.map(p=>({id:p.project_id,label:p.name,detail:p.student_count+" 名学生 · "+p.session_count+" 次录制 · "+p.project_id.slice(-6)}))}
-            run={p=>postJsonRaw(base+"/"+p.id+(trash?"/restore":"/archive"),{})}
-            refresh={async()=>{reload();await refresh()}} />
-          <button className="btn btn-sm" disabled={busy} onClick={()=>setTrash(!trash)}>{!trash && <IconTrash size={16}/>}{trash ? "返回项目" : "回收站"}</button>
-          {!trash && <>
-            <button className="btn" disabled={busy} onClick={demo}>查看示例</button>
-            {!firstProject && newProject}
-          </>}
-        </div>
-      </div>
+    <section className="card sessions-card project-directory">
+      {showActions&&<div className="project-tools" id="project-tools">
+        {!trash&&<>
+          <button className="btn btn-sm" disabled={busy} onClick={switchTrash}><IconTrash size={16}/>回收站</button>
+          {!firstProject&&demoButton}
+        </>}
+        <BatchAction key={String(trash)} title={trash?"批量恢复项目":"批量删除项目"} disabled={busy || !!error}
+          hint={trash?"所选项目将恢复到项目列表。":"项目移入回收站后可恢复，原始文件和复核记录保留。"}
+          items={projects.map(p=>({id:p.project_id,label:p.name,detail:p.student_count+" 人 · "+p.session_count+" 次录制 · "+p.project_id.slice(-6)}))}
+          run={p=>postJsonRaw(base+"/"+p.id+(trash?"/restore":"/archive"),{})}
+          refresh={async()=>{reload();await refresh()}} />
+      </div>}
       {error ? <button className="link-btn" onClick={reload}>{error} · 重试</button> :
         !data ? "正在读取项目…" : !projects.length ?
-        <div className="project-empty"><span className="empty-icon"><IconFolder size={26}/></span><h2>{trash ? "回收站为空" : "暂无项目"}</h2>{!trash && newProject}</div> :
-        <div className="table-wrap"><table className="table project-table">
-          <thead><tr><th>项目名称</th><th>学生人数</th><th>录制次数</th>{!trash&&<th>草稿</th>}<th className="th-right">操作</th></tr></thead>
+        <div className="project-empty"><span className="empty-icon"><IconFolder size={26}/></span><h2>{trash ? "回收站为空" : "暂无项目"}</h2>{!trash && demoButton}</div> :
+        <div className="table-wrap project-scroll"><table className="table project-table project-list" aria-label={trash?"已删除项目":"研究项目"}>
+          <thead><tr><th>项目名称</th><th>学生人数</th><th>录制次数</th>{!trash&&<th>待确认行为数</th>}{showActions&&<th className="th-right">操作</th>}</tr></thead>
           <tbody>{projects.map(p => <tr key={p.project_id}>
             <td>{trash ? p.name : <button className="link-btn" onClick={() => navigate(projectLink(p.project_id))}><IconFolder size={17}/>{p.name}</button>}
               {projects.some(other => other.name===p.name && other!==p) && <small> · {p.project_id.slice(-6)}</small>}</td>
-            <td className="td-strong">{p.student_count} 人</td><td>{p.session_count} 次</td>{!trash&&<td>{p.pending===undefined?"—":p.pending+" 条"}</td>}
-            <td className="td-right"><span className="row-actions">{trash ? <button className="btn btn-sm" disabled={busy} onClick={async () => {
+            <td>{p.student_count}</td><td>{p.session_count}</td>{!trash&&<td>{p.pending??"—"}</td>}
+            {showActions&&<td className="td-right"><span className="row-actions">{trash ? <button className="btn btn-sm" disabled={busy} onClick={async () => {
               setBusy(true);
               try {
                 await postJsonRaw(base+"/"+p.project_id+"/restore", {});
@@ -130,11 +144,11 @@ function ProjectList() {
               } catch(e) { toast(message(e),"err") } finally { setBusy(false) }
             }}><IconRestore size={16}/>恢复项目</button> :
               <DeleteButton title={`删除项目「${p.name}」`} disabled={busy}
-                detail={`项目将移入回收站，可随时恢复。保留 ${p.student_count} 名学生、${p.session_count} 次录制及全部复核记录，原始文件不会删除。`}
+                detail={`移入回收站后可恢复。保留 ${p.student_count} 名学生、${p.session_count} 次录制、复核记录和原始文件。`}
                 onDelete={async () => {
                   await postJsonRaw(base+"/"+p.project_id+"/archive", {});
                   toast("项目已移入回收站"); reload(); await refresh();
-                }} />}</span></td>
+                }} />}</span></td>}
           </tr>)}</tbody>
         </table></div>}
     </section>
@@ -147,7 +161,7 @@ function ProjectList() {
     </Modal>}
     {form==="student" && <NewSessionModal defaultProject="" sessions={[]} focusStudent
       onClose={() => navigate("home",{replace:true})} onCreated={() => {}}/>}
-  </>;
+  </div>;
 }
 
 function ProjectPage({id}:{id:string}) {
@@ -159,6 +173,8 @@ function ProjectPage({id}:{id:string}) {
   const [modal, setModal] = useState<"list"|"excel"|"new"|Student>();
   const [busy,setBusy] = useState(false);
   const analysis = route.params.get("tab")==="analysis";
+  const tools=useProjectTools(busy);
+  useEffect(()=>{tools.close();expand("")},[analysis]);
   const [privateList,setPrivateList]=useState<Map<string,Identity>>();
   const [nameError,setNameError]=useState(false);
   useEffect(()=>{setSearch("")},[analysis,hidden]);
@@ -177,16 +193,13 @@ function ProjectPage({id}:{id:string}) {
   useEffect(() => {alive.current=true; return () => {alive.current=false}}, []);
   useEffect(() => { section.current?.focus({preventScroll:true}); window.scrollTo(0,0) },[p,analysis]);
 
-  async function open(t:Take) {
+  async function open(t:Take,materials=false) {
     setBusy(true);
     try {
       const next = await postJson("/api/switch",{id:t.session_id,project_id:id});
       if (!alive.current || next.project_id!==id) return;
       applyState(next);
-      if(next.media && !reviewPoint(next) && localStorage.getItem(reviewKey(next))){
-        toast("原片或选段有变化，请重新核对范围。");
-        navigate("runs?analysis=1");
-      }else navigate(resumePath(next));
+      navigate(materials?"sources":"student");
     } catch(e) {toast(message(e),"err")} finally {setBusy(false)}
   }
   async function save() {
@@ -205,27 +218,33 @@ function ProjectPage({id}:{id:string}) {
   const person=typeof modal==="object" ? modal : undefined;
   const task=person?.sessions[0]?.task || "主体任务";
   const take=1+Math.max(0,...(person?.sessions.filter(t=>t.task===task).map(t=>t.take_no)||[]));
-  return <>
+  return <div onKeyDown={tools.escape}>
     <div className="page-head">
-      <div><button className="link-btn project-back" onClick={()=>navigate("home")}>← 研究项目</button>
-        <h1 className="page-title">{p.name}</h1></div>
+      <h1 className="page-title">{p.name}</h1>
       <div className="head-actions">{analysis ?
-        <><button className="btn" disabled={busy} onClick={reload}>刷新分析</button>
-          <button className="btn btn-primary" disabled={busy} onClick={save}><IconDownload size={16}/>导出项目 Excel</button></> :
-        <><button className="btn" onClick={()=>setModal("list")}>粘贴编号</button>
-          <button className="btn" onClick={()=>setModal("excel")}>导入 Excel 名单</button>
-          <button className="btn btn-primary" onClick={()=>setModal("new")}><IconPlus size={16}/>添加学生</button></>}</div>
+        <><button className="btn" disabled={busy} onClick={reload}>刷新</button>
+          <button className="btn btn-primary" disabled={busy} onClick={save}><IconDownload size={16}/>导出 Excel</button></> :
+        <>{tools.toggle}
+          <button className="btn" disabled={busy} onClick={()=>setModal("excel")}>导入名单</button>
+          <button className="btn btn-primary" disabled={busy} onClick={()=>setModal("new")}><IconPlus size={16}/>添加学生</button></>}</div>
     </div>
     <div className="project-tabs">
-      <button aria-pressed={!analysis} onClick={()=>navigate(projectLink(id))}>学生名单 · {summary.students} 人</button>
+      <button aria-pressed={!analysis} onClick={()=>navigate(projectLink(id))}>学生名单 · {summary.students}</button>
       <button aria-pressed={analysis} onClick={()=>navigate(projectLink(id)+"&tab=analysis")}>项目分析</button>
+      {!analysis&&p.students.length>0&&<div className="roster-search">
+        <div className="project-search"><IconSearch size={16}/><input className="input" aria-label="查找学生" placeholder={details?"姓名、学号或编号":"学生编号或分组"} value={search} onChange={e=>setSearch(e.target.value)}/></div>
+        <button className="btn btn-sm" disabled={busy} onClick={()=>setHidden(!hidden)}>{hidden?"显示实名":"隐藏实名"}</button>
+      </div>}
     </div>
-    <section className="card sessions-card" tabIndex={-1} ref={section} aria-label={analysis?"项目分析":"学生名单"}>
+    <section className={"card sessions-card"+(analysis?"":" project-directory")} tabIndex={-1} ref={section} aria-label={analysis?"项目分析":"学生名单"}>
       {analysis && <Analysis report={p}/>}
-      {p.students.length>0 && <div className="sessions-head">
-        <h2 className="card-title">{analysis ? "学生明细 · 点击编号查看个人指标" : summary.sessions+" 次录制 · "+summary.pending+" 条草稿"}</h2>
-        {!analysis && <>
-          <BatchAction title="批量添加录制" disabled={busy} hint="为选中的学生各建一次空录制，沿用首个任务，新学生使用主体任务。"
+      {analysis&&p.students.length>0&&<div className="sessions-head">
+        <h2 className="card-title">学生明细</h2>
+        <div className="project-search"><IconSearch size={16}/><input className="input" aria-label="查找学生" placeholder="学生编号或分组" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+      </div>}
+      {!analysis&&tools.shown&&<div className="project-tools" id="project-tools">
+          <button className="btn btn-sm" disabled={busy} onClick={()=>setModal("list")}>粘贴编号</button>
+          <BatchAction title="批量添加录制" disabled={busy} hint="每人新增一次录制，沿用首个任务。新学生默认使用主体任务。"
             items={matches.map(s=>{
               const task=s.sessions[0]?.task || "主体任务";
               const take=1+Math.max(0,...s.sessions.filter(t=>t.task===task).map(t=>t.take_no));
@@ -238,46 +257,59 @@ function ProjectPage({id}:{id:string}) {
             items={matches.filter(s=>!s.sessions.length).map(s=>({id:s.student_id,label:s.alias,detail:s.group||""}))}
             run={item=>postJsonRaw(root+"/students/"+item.id+"/delete",{})}
             refresh={()=>{expand("");setPrivateList(undefined);reload()}}/>
-        </>}
-        {!analysis&&<button className="btn btn-sm" disabled={busy} onClick={()=>setHidden(!hidden)}>{hidden?"显示实名":"隐藏实名"}</button>}
-        <div className="project-search"><IconSearch size={16}/><input className="input" aria-label="查找学生" placeholder={details?"搜索姓名、学号或编号":"搜索学生编号或分组"} value={search} onChange={e=>setSearch(e.target.value)}/></div>
       </div>}
-      {!analysis&&!hidden&&nameError&&<button className="link-btn" onClick={reload}>姓名和学号读取失败，点击重试</button>}
+      {!analysis&&!hidden&&nameError&&<button className="link-btn" onClick={reload}>实名信息读取失败，重试</button>}
       {!matches.length ? <p className="project-empty">{p.students.length?"没有匹配的学生":"暂无学生"}</p> :
-        <div className="table-wrap"><table className="table project-table">
-          <thead><tr><th>学生编号</th>{details&&<><th>姓名</th><th>学号</th></>}<th>分组</th><th>录制</th><th>通过复核的行为</th><th>草稿</th>
-            <th>{analysis?"纳入分析":"复核进度"}</th><th className="th-right">操作</th></tr></thead>
+        <div className="table-wrap project-scroll"><table className={"table project-table roster-table"+(analysis?"":" roster-compact")} aria-label={analysis?"学生分析明细":"学生名单"}>
+          <thead><tr><th>学生编号</th>{details&&<><th>姓名</th><th className="roster-extra">学号</th></>}<th>分组</th><th>录制次数</th><th className="roster-extra">已确认行为数</th><th className="roster-extra">待确认行为数</th>
+            <th>{analysis?"是否参与统计":"编码检查进度"}</th><th className="th-right">操作</th></tr></thead>
           <tbody>{matches.map(s=>{
             const shown=expanded===s.student_id;
             const identity=details?.get(s.student_id);
-            return <Fragment key={s.student_id}><tr>
-              <td><button className="link-btn" aria-expanded={shown} onClick={()=>expand(shown?"":s.student_id)}>
-                {shown?"▾":"▸"} {s.alias}</button></td>
-              {details&&<><td>{identity?.name||"—"}</td><td>{identity?.number||"—"}</td></>}
-              <td>{s.group||"—"}</td><td>{s.sessions.length} 次</td><td>{s.included?s.confirmed:"—"}</td><td>{s.pending}</td>
-              <td>{analysis ? s.included?"已纳入":"未纳入" : s.total ? (s.total-s.pending)+" / "+s.total : s.sessions.length?"暂无行为":"未添加录制"}</td>
-              <td className="td-right"><span className="row-actions">{s.sessions.length===1 ?
-                <button className="btn btn-sm" disabled={busy} onClick={()=>open(s.sessions[0])}>{s.sessions[0].pending?"继续复核":s.sessions[0].materials?"查看记录":"导入材料"}</button> :
-                s.sessions.length ? <button className="btn btn-sm" onClick={()=>expand(shown?"":s.student_id)}>{shown?"收起":"查看录制"}</button> :
-                <button className="btn btn-sm" onClick={()=>setModal(s)}><IconPlus size={15}/>添加录制</button>}
-                {!analysis && !s.sessions.length && <DeleteButton title={`删除学生「${s.alias}」`} disabled={busy}
-                  detail="将永久删除该学生在本项目中的名单信息和身份对照，原始 Excel 文件不受影响。"
-                  onDelete={async () => {
-                    await postJsonRaw(root+"/students/"+s.student_id+"/delete", {});
-                    expand(""); reload(); toast("已从名单删除");
-                  }} />}</span></td>
+            const hasDetails=!!(s.sessions.length||identity?.major||identity?.batch||!analysis||s.metrics.length);
+            const completed=s.total-s.pending;
+            return <Fragment key={s.student_id}><tr className={shown?"project-selected":undefined}>
+              <td>{hasDetails?<button className="link-btn" aria-expanded={shown} onClick={()=>expand(shown?"":s.student_id)}>
+                {shown?<IconChevronDown size={15}/>:<IconChevronRight size={15}/>}{s.alias}</button>:s.alias}</td>
+              {details&&<><td>{identity?.name||"—"}</td><td className="roster-extra">{identity?.number||"—"}</td></>}
+              <td>{s.group||"—"}</td><td>{s.sessions.length}</td><td className="roster-extra">{s.included?s.confirmed:"—"}</td><td className="roster-extra">{s.pending}</td>
+              <td>{analysis ? s.included?"已参与":"未参与" : s.total ?
+                <div className="project-progress"><span aria-hidden="true"><i style={{width:100*completed/s.total+"%"}}/></span>{completed} / {s.total}</div>
+                : s.sessions.length?"未开始":"—"}</td>
+              <td className="td-right"><span className="row-actions">{s.sessions.length ?
+                <button className="btn btn-sm" disabled={busy} onClick={()=>open(s.sessions.find(t=>t.session_id===state?.id)??s.sessions[0])}>学生分析</button> :
+                <button className="btn btn-sm" disabled={busy} onClick={()=>setModal(s)}><IconPlus size={15}/>添加录制</button>}
+              </span></td>
             </tr>
-            {shown && <tr><td className="project-takes" colSpan={details?9:7}>
-              {identity&&(identity.major||identity.batch)&&<div>专业　{identity.major||"—"}　　批次　{identity.batch||"—"}</div>}
-              {analysis && s.metrics.length>0 && <div><strong>个人指标</strong>
-                {s.metrics.map(m=><span key={m.version+":"+m.code}>v{m.version} · {m.code} {m.label}　{m.count} 次</span>)}
-              </div>}
-              {s.sessions.map(t=><div key={t.session_id}>
-                <strong>{t.task} · 第 {t.take_no} 次</strong>
-                <span>{t.materials} 份材料 · {t.version_no?"编码表 v"+t.version_no:"未选编码表"} · 草稿 {t.pending} 条</span>
-                <button className="btn btn-sm" disabled={busy} onClick={()=>open(t)}>{state?.id===t.session_id?"继续处理":t.pending?"继续复核":t.materials?"查看记录":"导入材料"}</button>
-              </div>)}
-              <button className="btn btn-sm" onClick={()=>setModal(s)}><IconPlus size={15}/>添加录制</button>
+            {shown&&hasDetails&&<tr><td className="project-takes" colSpan={details?9:7}>
+              <div className="take-toolbar">
+                {!analysis&&<>
+                  {identity?.number&&<span className="roster-detail">学号　{identity.number}</span>}
+                  <span className="roster-detail">已确认行为数　{s.included?s.confirmed:"—"}</span>
+                  <span className="roster-detail">待确认行为数　{s.pending}</span>
+                </>}
+                {identity?.major&&<span>专业　{identity.major}</span>}
+                {identity?.batch&&<span>批次　{identity.batch}</span>}
+                <span className="row-actions">{s.sessions.length?
+                  <button className="btn btn-sm" disabled={busy} onClick={()=>setModal(s)}><IconPlus size={15}/>添加录制</button>:
+                  !analysis&&<DeleteButton title={`删除学生「${s.alias}」`} text="删除学生" disabled={busy}
+                    detail="名单信息和身份对照将永久删除，原始 Excel 文件不受影响。"
+                    onDelete={async () => {
+                      await postJsonRaw(root+"/students/"+s.student_id+"/delete", {});
+                      expand(""); reload(); toast("已从名单删除");
+                    }} />}</span>
+              </div>
+              {analysis && s.metrics.length>0 && <table className="table take-table" aria-label="个人指标">
+                <thead><tr><th>指标</th><th>指标编号</th><th>编码表</th><th>次数</th></tr></thead>
+                <tbody>{s.metrics.map(m=><tr key={m.version+":"+m.code}><td>{m.label}</td><td>{m.code}</td><td>v{m.version}</td><td>{m.count}</td></tr>)}</tbody>
+              </table>}
+              {s.sessions.length>0&&<table className="table take-table" aria-label={s.alias+" 录制明细"}>
+                <thead><tr><th>任务</th><th>第几次录制</th><th>材料数</th><th>编码表</th><th>待确认行为数</th><th className="th-right">操作</th></tr></thead>
+                <tbody>{s.sessions.map(t=><tr key={t.session_id}>
+                  <td>{t.task}</td><td>{t.take_no}</td><td>{t.materials}</td><td>{t.version_no?"v"+t.version_no:"—"}</td><td>{t.pending}</td>
+                  <td className="td-right"><span className="row-actions"><button className="btn btn-sm" disabled={busy} onClick={()=>open(t,true)}>{t.materials?"查看材料":"导入材料"}</button></span></td>
+                </tr>)}</tbody>
+              </table>}
             </td></tr>}</Fragment>
           })}</tbody>
         </table></div>}
@@ -288,44 +320,43 @@ function ProjectPage({id}:{id:string}) {
         participant={person && {alias:person.alias,identity:[details?.get(person.student_id)?.name,details?.get(person.student_id)?.number].filter(Boolean).join(" · "),group:person.group,task,take}}
         sessions={p.students.flatMap(s=>s.sessions.map(t=>({...t,id:t.session_id,project:p.name,student:s.alias})))}
         onClose={()=>setModal(undefined)} onCreated={()=>navigate("sources")}/>}
-  </>;
+  </div>;
 }
 
 function Analysis({report:p}:{report:Report}) {
   const s=p.summary;
   return <>
     <div className="project-totals">
-      {[["名单人数",s.students],["纳入人数",s.included],["通过复核的行为",s.confirmed],["人均通过复核的行为",s.mean??"—"],["草稿",s.pending]].map(([label,value])=>
+      {[["名单人数",s.students],["纳入人数",s.included],["已确认行为数",s.confirmed],["人均确认行为数",s.mean??"—"],["待确认行为数",s.pending]].map(([label,value])=>
         <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>
     {!!p.phase_conflicts?.length && <details className="page-desc">
-      <summary>阶段待核对 · {p.phase_conflicts.length} 条，已列入草稿，暂不计入指标</summary>
+      <summary>请确认研究阶段 · {p.phase_conflicts.length} 条，暂不计入统计</summary>
       <p>在对应录制的选段页核对阶段标记。原判断已保留，阶段匹配后重新计入。</p>
       {p.phase_conflicts.map(c=><p key={c.session_id+c.event_id}>{c.alias} · {c.session_id} · {c.event_id}</p>)}
     </details>}
     {!!p.evidence_conflicts?.length && <details className="page-desc">
-      <summary>证据待核对 · {p.evidence_conflicts.length} 条，已列入草稿，暂不计入指标</summary>
+      <summary>请检查原始材料 · {p.evidence_conflicts.length} 条，暂不计入统计</summary>
       <p>全部有效支持证据已标为无关，请回到对应录制核对文字和行为判断。</p>
       {p.evidence_conflicts.map(c=><p key={c.session_id+c.event_id}>{c.alias} · {c.session_id} · {c.event_id}</p>)}
     </details>}
-    {s.pending>0 && <p className="page-desc">仍有 {s.pending} 条草稿，结果可能变化。</p>}
     <details className="page-desc">
-      <summary>统计口径</summary>
+      <summary>统计说明</summary>
       <p>只统计通过复核的学生行为。同一行为有多个指标时只计一次。人均值按纳入人数计算。</p>
-      <p>有通过复核的行为或全部行为均不纳入的学生计入分析。尚无行为或只有草稿的学生暂不计入。</p>
+      <p>有已确认行为，或所有行为都已排除的学生参与统计。暂无行为或只有待确认记录的学生暂不参与。</p>
     </details>
     <div className="project-breakdown">
       <h2 className="card-title">指标统计</h2>
       {!p.metrics.length ? <p className="page-desc">本项目暂无通过复核的编码。</p> :
         <div className="table-wrap"><table className="table"><thead><tr>
-          <th>编码表</th><th>代号</th><th>指标名称</th><th>出现次数</th><th>涉及人数</th>
+          <th>编码表</th><th>指标编号</th><th>指标名称</th><th>出现次数</th><th>涉及人数</th>
         </tr></thead><tbody>{p.metrics.map(m=><tr key={m.version+":"+m.code}><td>v{m.version}</td>
           <td>{m.code}</td><td>{m.label}</td><td>{m.count}</td><td>{m.students}</td></tr>)}</tbody></table></div>}
     </div>
     {p.groups.some(g=>g.name) && <div className="project-breakdown">
       <h2 className="card-title">分组统计</h2>
       <div className="table-wrap"><table className="table"><thead><tr>
-        <th>分组</th><th>名单人数</th><th>纳入人数</th><th>通过复核的行为</th><th>人均通过复核的行为</th><th>草稿</th>
+        <th>分组</th><th>名单人数</th><th>纳入人数</th><th>已确认行为数</th><th>人均确认行为数</th><th>待确认行为数</th>
       </tr></thead><tbody>{p.groups.map(g=><tr key={g.name||""}><td>{g.name||"未分组"}</td>
         <td>{g.students}</td><td>{g.included}</td><td>{g.confirmed}</td><td>{g.mean??"—"}</td><td>{g.pending}</td></tr>)}</tbody></table></div>
     </div>}
@@ -350,7 +381,7 @@ function RosterModal({root,close,done}:{root:string;close:()=>void;done:()=>void
       done(); close();
     } catch(e) {setError(message(e))} finally {setBusy(false)}
   }
-  return <Modal title="批量添加学生" subtitle="从 Excel 复制一列学生编号，可在第二列填写分组。每行一人，请勿粘贴姓名或真实学号。"
+  return <Modal title="批量添加学生" subtitle="第一列为学生编号，第二列可填分组。每人一行，请勿粘贴真实姓名或学号。"
     onClose={close} busy={busy} dirty={!!text} footer={<button className="btn btn-primary" disabled={!lines.length||busy} onClick={submit}>添加 {lines.length} 名学生</button>}>
     <textarea className="input project-paste" aria-label="学生名单" placeholder={"S001\t实验组\nS002\t对照组"} value={text}
       onChange={e=>{setText(e.target.value);setError("")}}/>
@@ -381,7 +412,7 @@ function ExcelRoster({root,close,done}:{root:string;close:()=>void;done:()=>void
     }catch(e){setPreview(undefined);setError(message(e))}finally{setBusy(false)}
   }
   return <Modal title="从 Excel 导入学生" width={820} busy={busy} onClose={close}
-    subtitle="读取「汇总」或首张表，自动识别前 10 行中的表头。姓名、学号必填。批次、专业、学生编号、分组可选。"
+    subtitle="请在「汇总」或首张表的前 10 行内填写表头。必填列为姓名、学号。"
     footer={<><button className="btn" disabled={busy} onClick={close}>取消</button>
       <button className="btn btn-primary" disabled={busy||!preview||!file||!checked||!(preview.add+preview.bind)}
         onClick={()=>file&&preview&&send(file,preview.token)}>{busy?"正在处理…":"确认导入"}</button></>}>
